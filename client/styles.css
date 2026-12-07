@@ -1,0 +1,5 @@
+body { font: 1rem system-ui, sans-serif; margin: 1rem; color: #182230; }
+main { max-width: 40rem; margin: auto; }
+form { display: grid; gap: .5rem; }
+textarea, button, select { font: inherit; padding: .6rem; }
+#messages li { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSEN 503 Messaging</title>
+<link rel="stylesheet" href="/styles.css">
+<main>
+  <h1>Messaging</h1>
+  <p id="status" role="status">Checking server…</p>
+  <label for="mode">Messaging mode</label>
+  <select id="mode">
+    <option value="ws">WebSocket</option>
+    <option value="http">HTTP long polling</option>
+  </select>
+  <p>Network messaging is pending. Use this form to preview the message log on your phone.</p>
+  <ol id="messages" aria-live="polite"></ol>
+  <form id="compose">
+    <label for="message">Preview message</label>
+    <textarea id="message" required maxlength="4000"></textarea>
+    <button type="submit">Add to preview</button>
+  </form>
+</main>
+<script type="module" src="/app.js"></script>
+</html>

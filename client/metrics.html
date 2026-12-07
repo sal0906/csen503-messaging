@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSEN 503 — Server metrics</title>
+  <link rel="stylesheet" href="/metrics.css">
+</head>
+<body>
+  <main class="metrics-page">
+    <h1>Server metrics</h1>
+    <p id="metrics-status" role="status">Connecting…</p>
+    <section class="metrics-grid" aria-label="Live server metrics">
+      <article class="metric-card">
+        <h2>Active clients</h2>
+        <output id="active-clients">—</output>
+        <p id="client-breakdown">WebSocket: — · HTTP: —</p>
+      </article>
+      <article class="metric-card">
+        <h2>Accepted messages / second</h2>
+        <output id="messages-per-second">—</output>
+        <p>Unique messages in the rolling 10-second window</p>
+      </article>
+      <article class="metric-card">
+        <h2>Average dispatch latency</h2>
+        <output id="dispatch-latency">—</output>
+        <p>Server commit to first recipient batch dispatch</p>
+      </article>
+    </section>
+  </main>
+  <script type="module" src="/metrics.js"></script>
+</body>
+</html>
