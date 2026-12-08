@@ -1,17 +1,31 @@
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from . import accounts, groups, http_chat, metrics, websocket_chat
+from . import accounts, groups, http_chat, metrics, storage, websocket_chat
 
-app = FastAPI()
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Create the database before the server accepts any request."""
+    try:
+        storage.initialize_db()
+    except NotImplementedError:
+        # TEMPORARY: keeps the starter runnable until Member 3's storage is merged.
+        # Remove this try/except once initialize_db() is implemented, so a real
+        # database failure stops the server instead of being hidden.
+        log.warning("storage.initialize_db() is not implemented yet; starting without a database")
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 for module in (accounts, groups, http_chat, metrics, websocket_chat):
     app.include_router(module.router)
-
-# Member 1: once Member 3's storage.initialize_db() is implemented, call it from
-# a FastAPI lifespan context before serving requests. Keep the starter runnable
-# until that implementation is merged.
 
 
 @app.get("/health")
