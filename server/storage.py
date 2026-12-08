@@ -9,6 +9,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+from datetime import datetime, timezone
 
 from .contracts import Message, SendMessage
 
@@ -162,7 +163,28 @@ def initialize_db() -> None:
 
 
 def create_user(username: str, username_key: str, password_hash: str) -> dict:
-    raise NotImplementedError("Member 3: insert a unique user")
+    created_at = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO users (
+                username,
+                username_key,
+                password_hash,
+                created_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (username, username_key, password_hash, created_at)
+        )
+
+        return {
+            "id": cursor.lastrowid,
+            "username": username
+        }
 
 
 def get_user_by_username_key(username_key: str) -> dict | None:
