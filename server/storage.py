@@ -5,12 +5,160 @@ Implement the database functions below. Their behavior and data shapes are fixed
 socket/HTTP poll while a database transaction is open.
 """
 
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
 from .contracts import Message, SendMessage
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+DB_PATH = PROJECT_ROOT / "data" / "messaging.sqlite3"
+
+
+@contextmanager
+def get_connection() -> Iterator[sqlite3.Connection]:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    connection = sqlite3.connect(
+        DB_PATH,
+        timeout=5.0
+    )
+
+    connection.row_factory = sqlite3.Row
+
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 5000")
+
+    try:
+        yield connection
+        connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 def initialize_db() -> None:
     """Create the data directory, tables, indexes and SQLite settings idempotently."""
-    raise NotImplementedError("Member 3: initialize the SQLite database")
+
+    with get_connection() as connection:
+
+        # Enable Write-Ahead Logging for better concurrent read/write behavior.
+        connection.execute("PRAGMA journal_mode = WAL")
+
+        # Keep all schema creation in one transaction.
+        connection.execute("BEGIN")
+
+        # 1. Registered users
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                username_key TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        # 2. Login sessions
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        # 3. Direct and group conversations
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL
+                    CHECK (kind IN ('direct', 'group')),
+                name TEXT,
+                direct_pair_key TEXT UNIQUE,
+                created_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+
+                FOREIGN KEY (created_by)
+                    REFERENCES users(id),
+
+                CHECK (
+                    (kind = 'direct' AND direct_pair_key IS NOT NULL)
+                    OR
+                    (kind = 'group' AND direct_pair_key IS NULL)
+                )
+            )
+        """)
+
+        # 4. Conversation membership
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS conversation_members (
+                conversation_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                joined_at TEXT NOT NULL,
+
+                PRIMARY KEY (conversation_id, user_id),
+
+                FOREIGN KEY (conversation_id)
+                    REFERENCES conversations(id)
+                    ON DELETE CASCADE,
+
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        # 5. Persisted messages
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS messages (
+                message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL,
+                sender_id INTEGER NOT NULL,
+                client_message_id TEXT NOT NULL,
+                text TEXT NOT NULL
+                    CHECK (length(text) BETWEEN 1 AND 4000),
+                created_at TEXT NOT NULL,
+
+                UNIQUE (sender_id, client_message_id),
+
+                FOREIGN KEY (conversation_id)
+                    REFERENCES conversations(id)
+                    ON DELETE CASCADE,
+
+                FOREIGN KEY (sender_id)
+                    REFERENCES users(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        # Indexes for frequently used lookups
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_sessions_user_id
+            ON sessions(user_id)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_members_user_id
+            ON conversation_members(user_id, conversation_id)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_messages_conversation
+            ON messages(conversation_id, message_id)
+        """)
 
 
 def create_user(username: str, username_key: str, password_hash: str) -> dict:
