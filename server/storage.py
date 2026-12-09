@@ -258,7 +258,18 @@ def delete_session(token_hash: str) -> None:
 
 
 def list_users(exclude_user_id: int) -> list[dict]:
-    raise NotImplementedError("Member 3: list other registered users")
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, username
+            FROM users
+            WHERE id != ?
+            ORDER BY username_key
+            """,
+            (exclude_user_id,)
+        ).fetchall()
+
+        return [dict(row) for row in rows]
 
 
 def list_conversations(user_id: int) -> list[dict]:
