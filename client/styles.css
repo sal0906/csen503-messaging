@@ -16,5 +16,8 @@ select[multiple] { min-height: 6rem; }
 #messages li { white-space: pre-wrap; overflow-wrap: anywhere; padding-block: .25rem; }
 textarea { min-height: 5rem; resize: vertical; }
 #notice { color: #b42318; }
+#demo-banner { padding: .8rem; border: 2px solid #b54708; border-radius: .5rem; color: #7a2e0e; background: #fffaeb; font-weight: 700; }
+#demo-mode { margin-top: .8rem; background: #475467; }
 [hidden] { display: none !important; }
 @media (min-width: 760px) { #chat-view { display: grid; grid-template-columns: minmax(14rem, 1fr) 2fr; gap: 1rem; } #chat-view > header, #chat-view > label { grid-column: 1 / -1; } }
+@media (max-width: 480px) { body { padding: .5rem; } main { padding: 1rem; border-radius: .5rem; } input, textarea, button, select { width: 100%; } #conversation-list { display: grid; } }
