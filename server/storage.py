@@ -273,7 +273,52 @@ def list_users(exclude_user_id: int) -> list[dict]:
 
 
 def list_conversations(user_id: int) -> list[dict]:
-    raise NotImplementedError("Member 3: list conversations visible to this user")
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                c.id AS conversation_id,
+                c.kind,
+                c.name,
+                member.user_id AS member_id,
+                member_user.username AS member_username
+            FROM conversations AS c
+            JOIN conversation_members AS current_member
+                ON current_member.conversation_id = c.id
+                AND current_member.user_id = ?
+            JOIN conversation_members AS member
+                ON member.conversation_id = c.id
+            JOIN users AS member_user
+                ON member_user.id = member.user_id
+            ORDER BY c.id, member.user_id
+            """,
+            (user_id,)
+        ).fetchall()
+
+        conversations = {}
+
+        for row in rows:
+            conversation_id = row["conversation_id"]
+
+            if conversation_id not in conversations:
+                conversations[conversation_id] = {
+                    "conversation_id": conversation_id,
+                    "kind": row["kind"],
+                    "name": row["name"],
+                    "member_ids": []
+                }
+
+            conversation = conversations[conversation_id]
+
+            conversation["member_ids"].append(row["member_id"])
+
+            if (
+                row["kind"] == "direct"
+                and row["member_id"] != user_id
+            ):
+                conversation["name"] = row["member_username"]
+
+        return list(conversations.values())
 
 
 def get_or_create_direct_conversation(user_id: int, recipient_id: int) -> dict:
