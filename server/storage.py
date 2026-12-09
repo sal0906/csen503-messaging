@@ -447,24 +447,99 @@ def get_conversation_members(conversation_id: int) -> list[int]:
 
 def is_conversation_member(user_id: int, conversation_id: int) -> bool:
     with get_connection() as connection:
-        row = connection.execute(
-            """
-            SELECT 1
-            FROM conversation_members
-            WHERE user_id = ?
-              AND conversation_id = ?
-            """,
-            (user_id, conversation_id)
-        ).fetchone()
-
-        return row is not None
+        return _is_conversation_member(
+            connection, user_id, conversation_id
+        )
 
 
 def save_message(sender_id: int, request: SendMessage) -> tuple[Message, bool]:
-    """Return (persisted message, inserted). Enforce membership and idempotency."""
-    raise NotImplementedError("Member 3: implement the atomic idempotent insert")
+    client_message_id = str(request.client_message_id)
+
+    created_at = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+
+    with get_connection() as connection:
+
+        # Start an immediate transaction to prevent concurrent duplicate inserts.
+        connection.execute("BEGIN IMMEDIATE")
+
+        # Verify that the sender belongs to the conversation.
+        if not _is_conversation_member(
+            connection,sender_id,request.conversation_id
+        ):
+            raise PermissionError(
+                "Sender is not a member of this conversation"
+            )
+
+        # Check whether this message was already saved.
+        existing = connection.execute(
+            """
+            SELECT message_id, conversation_id, sender_id,
+                   client_message_id, text, created_at
+            FROM messages
+            WHERE sender_id = ?
+              AND client_message_id = ?
+            """,
+            (sender_id, client_message_id)
+        ).fetchone()
+
+        if existing is not None:
+            return Message(**dict(existing)), False
+
+        # Insert the new message.
+        cursor = connection.execute(
+            """
+            INSERT INTO messages (
+                conversation_id,
+                sender_id,
+                client_message_id,
+                text,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                request.conversation_id,
+                sender_id,
+                client_message_id,
+                request.text,
+                created_at
+            )
+        )
+
+        # Retrieve the complete persisted message.
+        row = connection.execute(
+            """
+            SELECT message_id, conversation_id, sender_id,
+                   client_message_id, text, created_at
+            FROM messages
+            WHERE message_id = ?
+            """,
+            (cursor.lastrowid,)
+        ).fetchone()
+
+        return Message(**dict(row)), True
 
 
 def messages_after(user_id: int, after: int) -> list[Message]:
     """Return authorized messages with IDs > after, globally ordered by message_id."""
     raise NotImplementedError("Member 3: implement the authorized history query")
+
+def _is_conversation_member(
+    connection: sqlite3.Connection,
+    user_id: int,
+    conversation_id: int
+) -> bool:
+
+    row = connection.execute(
+        """
+        SELECT 1
+        FROM conversation_members
+        WHERE user_id = ?
+          AND conversation_id = ?
+        """,
+        (user_id, conversation_id)
+    ).fetchone()
+
+    return row is not None
