@@ -351,7 +351,7 @@ def get_or_create_direct_conversation(user_id: int, recipient_id: int) -> dict:
         if len(users) != 2:
             raise ValueError("Both users must exist")
 
-        # Find the existing direct conversation, if any.
+        # Find the existing direct conversation, if it exists.
         existing = connection.execute(
             """
             SELECT id
@@ -431,11 +431,33 @@ def create_group_conversation(creator_id: int, name: str, other_member_ids: list
 
 
 def get_conversation_members(conversation_id: int) -> list[int]:
-    raise NotImplementedError("Member 3: return all member user IDs")
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT user_id
+            FROM conversation_members
+            WHERE conversation_id = ?
+            ORDER BY user_id
+            """,
+            (conversation_id,)
+        ).fetchall()
+
+        return [row["user_id"] for row in rows]
 
 
 def is_conversation_member(user_id: int, conversation_id: int) -> bool:
-    raise NotImplementedError("Member 3: check conversation membership")
+    with get_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT 1
+            FROM conversation_members
+            WHERE user_id = ?
+              AND conversation_id = ?
+            """,
+            (user_id, conversation_id)
+        ).fetchone()
+
+        return row is not None
 
 
 def save_message(sender_id: int, request: SendMessage) -> tuple[Message, bool]:
