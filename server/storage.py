@@ -188,7 +188,20 @@ def create_user(username: str, username_key: str, password_hash: str) -> dict:
 
 
 def get_user_by_username_key(username_key: str) -> dict | None:
-    raise NotImplementedError("Member 3: look up a user for login")
+    with get_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT id, username, password_hash
+            FROM users
+            WHERE username_key = ?
+            """,
+            (username_key,)
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return dict(row)
 
 
 def create_session(user_id: int, token_hash: str, expires_at: str) -> None:
