@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Iterator
 from datetime import datetime, timezone
 
-from .contracts import Message, SendMessage
+from .contracts import (
+    Message,
+    SendMessage,
+    NotAMember,
+    ConversationNotFound
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -464,11 +469,26 @@ def save_message(sender_id: int, request: SendMessage) -> tuple[Message, bool]:
         # Start an immediate transaction to prevent concurrent duplicate inserts.
         connection.execute("BEGIN IMMEDIATE")
 
+        # Check whether the conversation exists.
+        conversation = connection.execute(
+            """
+            SELECT 1
+            FROM conversations
+            WHERE id = ?
+            """,
+            (request.conversation_id,)
+        ).fetchone()
+
+        if conversation is None:
+            raise ConversationNotFound(
+                "Conversation does not exist"
+            )
+
         # Verify that the sender belongs to the conversation.
         if not _is_conversation_member(
             connection,sender_id,request.conversation_id
         ):
-            raise PermissionError(
+            raise NotAMember(
                 "Sender is not a member of this conversation"
             )
 
