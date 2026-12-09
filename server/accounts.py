@@ -224,9 +224,37 @@ async def me(request: Request):
 
 @router.post("/api/logout")
 async def logout(request: Request, response: Response):
-    raise HTTPException(501, "Logout is a starter stub")
+    # Verify that the current session is valid.
+    require_user_id(request)
 
+    # Retrieve the original session token.
+    session_token = request.cookies["session"]
+
+    # Hash the token to identify its database record.
+    token_hash = hashlib.sha256(
+        session_token.encode("utf-8")
+    ).hexdigest()
+
+    # Delete only this session.
+    storage.delete_session(token_hash)
+
+    # Clear the browser's session cookie.
+    response.delete_cookie(
+        key="session",
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=False
+    )
+
+    return {"ok": True}
 
 @router.get("/api/users")
 async def users(request: Request):
-    raise HTTPException(501, "User listing is a starter stub")
+    # Identify the authenticated user.
+    user_id = require_user_id(request)
+
+    # Retrieve all other registered users.
+    user_list = storage.list_users(user_id)
+
+    return {"users": user_list}
