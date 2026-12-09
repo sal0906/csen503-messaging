@@ -10,6 +10,8 @@ import hmac
 import os
 import sqlite3
 from . import storage
+import secrets
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
@@ -67,9 +69,32 @@ def verify_password(password: str, stored_hash: str) -> bool:
     except (ValueError, TypeError, AttributeError):
         return False
 
+
+def _get_user_id_from_token(session_token: str | None) -> int | None:
+    if not session_token:
+        return None
+
+    token_hash = hashlib.sha256(
+        session_token.encode("utf-8")
+    ).hexdigest()
+
+    return storage.get_session_user_id(token_hash)
+
+
 def require_user_id(request: Request) -> int:
-    """Return the authenticated user ID or raise HTTP 401. Used by HTTP routes."""
-    raise NotImplementedError("Member 3: resolve the HttpOnly session cookie")
+    """Return the authenticated user ID or raise HTTP 401."""
+
+    session_token = request.cookies.get("session")
+
+    user_id = _get_user_id_from_token(session_token)
+
+    if user_id is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated"
+        )
+
+    return user_id
 
 
 def websocket_user_id(socket: WebSocket) -> int | None:
@@ -121,7 +146,59 @@ async def register(credentials: Credentials):
 
 @router.post("/api/login")
 async def login(credentials: Credentials, response: Response):
-    raise HTTPException(501, "Login is a starter stub")
+    # Normalize the username.
+    username_key = credentials.username.strip().casefold()
+
+    # Retrieve the account.
+    user = storage.get_user_by_username_key(username_key)
+
+    # Verify the password.
+    if user is None or not verify_password(
+        credentials.password,
+        user["password_hash"]
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
+
+    # Generate a secure random session token.
+    session_token = secrets.token_urlsafe(32)
+
+    # Hash the token before storing it.
+    token_hash = hashlib.sha256(
+        session_token.encode("utf-8")
+    ).hexdigest()
+
+    # Set the session expiration to seven days.
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(days=7)
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    # Store the hashed token in the database.
+    storage.create_session(
+        user["id"],
+        token_hash,
+        expires_at
+    )
+
+    # Send the original token to the browser.
+    response.set_cookie(
+        key="session",
+        value=session_token,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        max_age=7 * 24 * 60 * 60,
+        secure=False
+    )
+
+    return {
+        "user": {
+            "id": user["id"],
+            "username": user["username"]
+        }
+    }
 
 
 @router.get("/api/me")
