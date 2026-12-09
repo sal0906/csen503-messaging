@@ -4,8 +4,9 @@ This module owns conversation APIs. Member 4 consumes these routes; it does not
 implement backend conversation logic. See docs/INTERFACE.md for request/response shapes.
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from . import accounts, storage
 
 router = APIRouter()
 
@@ -22,13 +23,43 @@ class NewGroup(BaseModel):
 
 
 @router.get("/api/conversations")
-async def conversations():
-    raise HTTPException(501, "Conversation listing is a starter stub")
+async def conversations(request: Request):
+    # Identify the authenticated user.
+    user_id = accounts.require_user_id(request)
+
+    # Retrieve their conversations.
+    conversation_list = storage.list_conversations(user_id)
+
+    return {"conversations": conversation_list}
 
 
 @router.post("/api/conversations/direct")
-async def direct_chat(request: NewDirectChat):
-    raise HTTPException(501, "Direct chat creation is a starter stub")
+async def direct_chat(payload: NewDirectChat, request: Request):
+    # Identify the authenticated user.
+    user_id = accounts.require_user_id(request)
+
+    # Prevent users from creating direct conversations with themselves.
+    if payload.recipient_id == user_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot create a direct conversation with yourself"
+        )
+
+
+    # Create the conversation or retrieve the existing one.
+    try:
+        conversation = storage.get_or_create_direct_conversation(
+            user_id,
+            payload.recipient_id
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=404,
+            detail="Recipient not found"
+        )
+
+    return {"conversation": conversation}
 
 
 @router.post("/api/conversations/group", status_code=201)

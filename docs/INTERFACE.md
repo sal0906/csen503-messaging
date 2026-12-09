@@ -149,6 +149,22 @@ When a new message is committed in a conversation the user belongs to, server se
 
 The client then sends `sync` using its latest applied cursor. If a notification arrives while a sync is in progress, queue one more sync after the current batch. Do not run overlapping sync requests for one client. Each socket uses a per-connection send lock so `ack`, `batch`, and `changed` frames cannot race.
 
+**Frame ordering:** the server does not guarantee that the sender's `ack` arrives before its own `changed` (the sender is a conversation member, so it is notified too). The client must treat them independently: dedupe by `message_id`, and never advance the cursor from an `ack`.
+
+### 5.1 Errors, validation and close codes (added by Member 1, Day 1)
+
+A rejected frame gets an `error` frame and the socket **stays open**:
+
+```json
+{"type":"error","code":403,"detail":"not a member","client_message_id":"..."}
+```
+
+- `code` mirrors the HTTP codes in section 10: `403` not a member of the conversation, `404` conversation does not exist, `422` malformed frame/field (bad JSON, unknown `type`, invalid UUID, empty or over-long `text`, negative `after`).
+- `client_message_id` is present when the error answers a `send`, so the client can stop retrying that message (do not retry 403/404/422).
+- Unauthenticated sockets are accepted and then closed with code `4401`; the client must go back to login and not reconnect.
+- Storage (Member 3) signals bad conversations by raising `contracts.NotAMember` (403) or `contracts.ConversationNotFound` (404). Both adapters map them via `exc.status_code`.
+- A frame that cannot be delivered within 10 seconds ends only that socket. The client reconnects and syncs.
+
 On socket reconnect, synchronize immediately. The server must handle each socket independently; a slow or disconnected socket must not block other clients.
 
 ## 6. Shared service and storage handoff
