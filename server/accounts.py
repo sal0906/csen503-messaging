@@ -8,6 +8,8 @@ cookie rules, endpoint responses and helper functions required by the other modu
 import hashlib
 import hmac
 import os
+import sqlite3
+from . import storage
 
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
@@ -77,7 +79,44 @@ def websocket_user_id(socket: WebSocket) -> int | None:
 
 @router.post("/api/register", status_code=201)
 async def register(credentials: Credentials):
-    raise HTTPException(501, "Registration is a starter stub")
+    # Remove leading and trailing whitespace.
+    username = credentials.username.strip()
+
+    # Validate the username after trimming.
+    if not 3 <= len(username) <= 32:
+        raise HTTPException(
+            status_code=400,
+            detail="Username must be between 3 and 32 characters"
+        )
+
+    # Generate a case-insensitive username key.
+    username_key = username.casefold()
+
+    # Reject an already registered username.
+    if storage.get_user_by_username_key(username_key) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Username already exists"
+        )
+
+    # Hash the password before storing it.
+    password_hash = hash_password(credentials.password)
+
+    try:
+        user = storage.create_user(
+            username,
+            username_key,
+            password_hash
+        )
+
+    # Reject possible duplicate username creation (2 at the same time).
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Username already exists"
+        )
+
+    return {"user": user}
 
 
 @router.post("/api/login")
