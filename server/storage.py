@@ -322,7 +322,108 @@ def list_conversations(user_id: int) -> list[dict]:
 
 
 def get_or_create_direct_conversation(user_id: int, recipient_id: int) -> dict:
-    raise NotImplementedError("Member 3: return/create the unique direct conversation")
+    if user_id == recipient_id:
+        raise ValueError("Cannot create a direct conversation with yourself")
+
+    # Generate a consistent key regardless of user order.
+    first_user_id, second_user_id = sorted((user_id, recipient_id))
+    direct_pair_key = f"{first_user_id}:{second_user_id}"
+
+    now = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+
+    with get_connection() as connection:
+
+        # Prevent simultaneous requests from creating duplicate conversations.
+        connection.execute("BEGIN IMMEDIATE")
+
+        # Verify that both users exist.
+        users = connection.execute(
+            """
+            SELECT id, username
+            FROM users
+            WHERE id IN (?, ?)
+            """,
+            (first_user_id, second_user_id)
+        ).fetchall()
+
+        if len(users) != 2:
+            raise ValueError("Both users must exist")
+
+        # Find the existing direct conversation, if any.
+        existing = connection.execute(
+            """
+            SELECT id
+            FROM conversations
+            WHERE kind = 'direct'
+              AND direct_pair_key = ?
+            """,
+            (direct_pair_key,)
+        ).fetchone()
+
+        if existing is None:
+
+            # Create a new direct conversation.
+            cursor = connection.execute(
+                """
+                INSERT INTO conversations (
+                    kind,
+                    name,
+                    direct_pair_key,
+                    created_by,
+                    created_at
+                )
+                VALUES ('direct', NULL, ?, ?, ?)
+                """,
+                (direct_pair_key, user_id, now)
+            )
+
+            conversation_id = cursor.lastrowid
+
+            # Add both participants.
+            connection.executemany(
+                """
+                INSERT INTO conversation_members (
+                    conversation_id,
+                    user_id,
+                    joined_at
+                )
+                VALUES (?, ?, ?)
+                """,
+                [
+                    (conversation_id, first_user_id, now),
+                    (conversation_id, second_user_id, now)
+                ]
+            )
+
+        else:
+            # Reuse the existing conversation.
+            conversation_id = existing["id"]
+
+        # Retrieve all conversation members.
+        members = connection.execute(
+            """
+            SELECT user_id
+            FROM conversation_members
+            WHERE conversation_id = ?
+            ORDER BY user_id
+            """,
+            (conversation_id,)
+        ).fetchall()
+
+        # Find the recipient's username for the conversation display name.
+        username_by_id = {
+            row["id"]: row["username"]
+            for row in users
+        }
+
+        return {
+            "conversation_id": conversation_id,
+            "kind": "direct",
+            "name": username_by_id[recipient_id],
+            "member_ids": [row["user_id"] for row in members]
+        }
 
 
 def create_group_conversation(creator_id: int, name: str, other_member_ids: list[int]) -> dict:
