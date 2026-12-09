@@ -205,15 +205,56 @@ def get_user_by_username_key(username_key: str) -> dict | None:
 
 
 def create_session(user_id: int, token_hash: str, expires_at: str) -> None:
-    raise NotImplementedError("Member 3: persist a hashed session token")
+    created_at = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+
+    with get_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO sessions (
+                user_id,
+                token_hash,
+                created_at,
+                expires_at
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (user_id, token_hash, created_at, expires_at)
+        )
 
 
 def get_session_user_id(token_hash: str) -> int | None:
-    raise NotImplementedError("Member 3: resolve a non-expired session")
+    now = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+
+    with get_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT user_id
+            FROM sessions
+            WHERE token_hash = ?
+              AND julianday(expires_at) > julianday(?)
+            """,
+            (token_hash, now)
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return row["user_id"]
 
 
 def delete_session(token_hash: str) -> None:
-    raise NotImplementedError("Member 3: delete the current session")
+    with get_connection() as connection:
+        connection.execute(
+            """
+            DELETE FROM sessions
+            WHERE token_hash = ?
+            """,
+            (token_hash,)
+        )
 
 
 def list_users(exclude_user_id: int) -> list[dict]:
