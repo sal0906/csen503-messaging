@@ -159,16 +159,21 @@ def test_non_member_gets_403_and_connection_stays_open(env):
 
 
 def test_malformed_frames_get_error_not_disconnect(env):
-    client, _, _ = env
+    client, db, _ = env
     with connect(client, U1) as a:
         a.send_text("not json")
         assert a.receive_json()["code"] == 422
-        a.send_json({"type": "send", "message": {"client_message_id": "nope", "conversation_id": 10, "text": "x"}})
-        assert a.receive_json()["code"] == 422
+        a.send_json(payload("nope", "x"))
+        error = a.receive_json()
+        assert error["code"] == 422 and error["client_message_id"] is None
+        a.send_json(payload(CID1, ""))
+        error = a.receive_json()
+        assert error["code"] == 422 and error["client_message_id"] == CID1
         a.send_json({"type": "teleport"})
         assert a.receive_json()["code"] == 422
         a.send_json({"type": "sync", "after": 0})
         assert a.receive_json()["type"] == "batch"
+    assert db.messages == []
 
 
 def test_group_message_reaches_all_members_but_not_outsiders(env):

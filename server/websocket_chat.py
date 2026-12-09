@@ -13,6 +13,7 @@ interleave. Sockets share nothing else, so a slow or dead socket cannot block an
 """
 
 import asyncio
+import json
 import logging
 import uuid
 
@@ -96,7 +97,11 @@ async def _handle_frame(raw: str, user_id: int, send_frame) -> None:
     try:
         frame = ws_client_frame.validate_json(raw)
     except ValidationError as exc:
-        await send_frame(WsError(code=422, detail=_short(exc)))
+        await send_frame(WsError(
+            code=422,
+            detail=_short(exc),
+            client_message_id=_rejected_send_id(raw),
+        ))
         return
 
     if isinstance(frame, WsSend):
@@ -135,6 +140,28 @@ async def _notify_loop(user_id: int, send_frame) -> None:
         if current != observed:
             observed = current
             await send_frame(WsChanged())
+
+
+def _rejected_send_id(raw: str) -> uuid.UUID | None:
+    """Recover a valid correlation ID from a rejected send frame."""
+    try:
+        frame = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+
+    if not isinstance(frame, dict) or frame.get("type") != "send":
+        return None
+    message = frame.get("message")
+    if not isinstance(message, dict):
+        return None
+    client_message_id = message.get("client_message_id")
+    if not isinstance(client_message_id, str):
+        return None
+
+    try:
+        return uuid.UUID(client_message_id)
+    except ValueError:
+        return None
 
 
 def _short(exc: ValidationError) -> str:
