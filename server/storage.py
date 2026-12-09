@@ -524,7 +524,31 @@ def save_message(sender_id: int, request: SendMessage) -> tuple[Message, bool]:
 
 def messages_after(user_id: int, after: int) -> list[Message]:
     """Return authorized messages with IDs > after, globally ordered by message_id."""
-    raise NotImplementedError("Member 3: implement the authorized history query")
+
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                m.message_id,
+                m.conversation_id,
+                m.sender_id,
+                m.client_message_id,
+                m.text,
+                m.created_at
+            FROM messages AS m
+            WHERE m.message_id > ?
+              AND EXISTS (
+                  SELECT 1
+                  FROM conversation_members AS cm
+                  WHERE cm.conversation_id = m.conversation_id
+                    AND cm.user_id = ?
+              )
+            ORDER BY m.message_id
+            """,
+            (after, user_id)
+        ).fetchall()
+
+        return [Message(**dict(row)) for row in rows]
 
 def _is_conversation_member(
     connection: sqlite3.Connection,
