@@ -550,6 +550,19 @@ def messages_after(user_id: int, after: int) -> list[Message]:
 
         return [Message(**dict(row)) for row in rows]
 
+def get_user_by_id(user_id: int) -> dict | None:
+    with get_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT id, username
+            FROM users
+            WHERE id = ?
+            """,
+            (user_id,)
+        ).fetchone()
+
+        return dict(row) if row is not None else None
+
 def _is_conversation_member(
     connection: sqlite3.Connection,
     user_id: int,
