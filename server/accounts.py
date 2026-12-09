@@ -1,19 +1,69 @@
+
 """Member 3: registration, login, sessions and current-user lookup.
 
 Implement password hashing/session storage here. See docs/INTERFACE.md for the exact
 cookie rules, endpoint responses and helper functions required by the other modules.
 """
 
+import hashlib
+import hmac
+import os
+
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
 
 router = APIRouter()
+PBKDF2_ITERATIONS = 600_000
 
 
 class Credentials(BaseModel):
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(min_length=8)
 
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+
+    password_hash = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        PBKDF2_ITERATIONS
+    )
+
+    return (
+        f"pbkdf2_sha256${PBKDF2_ITERATIONS}"
+        f"${salt.hex()}${password_hash.hex()}"
+    )
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        algorithm, iterations, salt_hex, expected_hash_hex = (
+            stored_hash.split("$")
+        )
+
+        if algorithm != "pbkdf2_sha256":
+            return False
+
+        if int(iterations) != PBKDF2_ITERATIONS:
+            return False
+
+        salt = bytes.fromhex(salt_hex)
+        expected_hash = bytes.fromhex(expected_hash_hex)
+
+        if len(salt) != 16 or len(expected_hash) != 32:
+            return False
+
+        actual_hash = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            salt,
+            PBKDF2_ITERATIONS
+        )
+
+        return hmac.compare_digest(actual_hash, expected_hash)
+
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 def require_user_id(request: Request) -> int:
     """Return the authenticated user ID or raise HTTP 401. Used by HTTP routes."""
