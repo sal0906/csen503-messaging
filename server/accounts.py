@@ -99,7 +99,10 @@ def require_user_id(request: Request) -> int:
 
 def websocket_user_id(socket: WebSocket) -> int | None:
     """Return the authenticated user ID, or None, from the WebSocket cookie."""
-    raise NotImplementedError("Member 3: resolve the WebSocket session cookie")
+
+    session_token = socket.cookies.get("session")
+
+    return _get_user_id_from_token(session_token)
 
 
 @router.post("/api/register", status_code=201)
@@ -203,7 +206,20 @@ async def login(credentials: Credentials, response: Response):
 
 @router.get("/api/me")
 async def me(request: Request):
-    raise HTTPException(501, "Current-user lookup is a starter stub")
+    # Retrieve the authenticated user's ID.
+    user_id = require_user_id(request)
+
+    # Retrieve the user's public account information.
+    user = storage.get_user_by_id(user_id)
+
+    # Reject the request if the account no longer exists.
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated"
+        )
+
+    return {"user": user}
 
 
 @router.post("/api/logout")
