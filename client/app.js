@@ -2,7 +2,7 @@ import { createHttpClient } from "/http-client.js";
 import { createWebSocketClient } from "/websocket-client.js";
 
 const $ = selector => document.querySelector(selector);
-const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), userNames: new Map(), adapter: null, mode: "ws", registering: false, demo: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
+const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), userNames: new Map(), adapter: null, mode: "ws", registering: false, logoutPending: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
 const unknownConversationIds = new Set();
 let conversationRefreshPromise = null;
 let unknownConversationVersion = 0;
@@ -80,6 +80,7 @@ function clearAccountState() {
   $("#failed-messages").replaceChildren();
   $("#user-select").replaceChildren();
   $("#group-users").replaceChildren();
+  $("#username").value = "";
   $("#message").value = "";
   $("#group-name").value = "";
   $("#password").value = "";
@@ -87,11 +88,29 @@ function clearAccountState() {
   $("#send").disabled = true;
   notice("");
 }
-function showLogin() { state.viewRevision += 1; clearAccountState(); state.demo = false; notice(""); $("#status").textContent = "Ready to sign in"; $("#demo-banner").hidden = true; $("#chat-view").hidden = true; $("#auth-view").hidden = false; }
+function setAuthenticationBusy(busy) {
+  for (const selector of ["#username", "#password", "#auth-submit", "#auth-toggle"]) $(selector).disabled = busy;
+}
+function setRegistrationMode(registering) {
+  state.registering = registering;
+  $("#auth-title").textContent = registering ? "Create account" : "Sign in";
+  $("#auth-submit").textContent = registering ? "Register" : "Log in";
+  $("#auth-toggle").textContent = registering ? "Back to sign in" : "Create an account";
+}
+function showLogin() {
+  state.viewRevision += 1;
+  clearAccountState();
+  setRegistrationMode(false);
+  setAuthenticationBusy(state.logoutPending);
+  notice("");
+  $("#status").textContent = state.logoutPending ? "Logging out…" : "Ready to sign in";
+  $("#chat-view").hidden = true;
+  $("#auth-view").hidden = false;
+}
 function status(value) { $("#status").textContent = ({ connecting: "Connecting…", connected: "Connected", reconnecting: "Connection interrupted; reconnecting…", unauthorized: "Session expired" })[value] || value; if (value === "unauthorized") showLogin(); }
 function hasConversation(id) { return state.conversations.some(conv => conv.conversation_id === id); }
 function refreshUnknownConversations() {
-  if (conversationRefreshPromise || state.demo || !state.user || unknownConversationIds.size === 0) return;
+  if (conversationRefreshPromise || !state.user || unknownConversationIds.size === 0) return;
   const revision = state.viewRevision;
   const activeRequest = conversationRequest?.revision === revision ? conversationRequest : null;
   const versionAtRequestStart = activeRequest ? activeRequest.unknownVersion : unknownConversationVersion;
@@ -108,7 +127,7 @@ function refreshUnknownConversations() {
   conversationRefreshPromise = refresh;
 }
 function ensureConversationKnown(id) {
-  if (!Number.isInteger(id) || hasConversation(id) || state.demo || !state.user) return;
+  if (!Number.isInteger(id) || hasConversation(id) || !state.user) return;
   if (!unknownConversationIds.has(id)) {
     unknownConversationIds.add(id);
     unknownConversationVersion += 1;
@@ -127,7 +146,16 @@ function addMessage(msg, advanceCursor = false) {
   ensureConversationKnown(msg.conversation_id);
   return added;
 }
-function applyBatch(batch) { if (!Array.isArray(batch)) return; let added = false; for (const msg of batch) added = addMessage(msg, true) || added; if (added) renderMessages(); }
+function applyBatch(batch) {
+  if (!Array.isArray(batch)) return;
+  let changed = false;
+  for (const msg of batch) {
+    if (!msg || !Number.isInteger(msg.message_id)) continue;
+    changed = addMessage(msg, true) || changed;
+    if (msg.sender_id === state.user?.id && typeof msg.client_message_id === "string" && state.failedMessages.delete(msg.client_message_id)) changed = true;
+  }
+  if (changed) renderMessages();
+}
 function senderLabel(msg) { const name = state.userNames.get(msg.sender_id); return `${msg.sender_id === state.user.id ? "You" : (name || `User ${msg.sender_id}`)}: ${msg.text}`; }
 function renderMessages() {
   const list = $("#messages");
@@ -179,13 +207,8 @@ function connect(mode) {
   state.mode = mode;
   const generation = ++adapterGeneration;
   state.adapter?.disconnect();
-  if (state.demo) {
-    state.adapter = null;
-    status(`Demo preview — ${mode === "http" ? "HTTP long polling" : "WebSocket"} selected; no server connection`);
-    return;
-  }
   state.adapter = mode === "http" ? createHttpClient() : createWebSocketClient();
-  const current = () => generation === adapterGeneration && state.user && !state.demo;
+  const current = () => generation === adapterGeneration && state.user;
   state.adapter.connect({
     clientId: state.clientId,
     getCursor: () => state.cursor,
@@ -231,7 +254,7 @@ async function loadConversations(revision = state.viewRevision) {
     request.promise.then(() => { if (conversationRequest === request) conversationRequest = null; }, () => { if (conversationRequest === request) conversationRequest = null; });
   }
   const data = await request.promise;
-  if (state.demo || revision !== state.viewRevision) return;
+  if (revision !== state.viewRevision) return;
   const conversations = Array.isArray(data.conversations) ? data.conversations : [];
   if (!sameConversations(state.conversations, conversations)) { state.conversations = conversations; renderConversations(); }
   for (const id of unknownConversationIds) if (hasConversation(id)) unknownConversationIds.delete(id);
@@ -259,58 +282,45 @@ async function loadUsers(revision = state.viewRevision) {
     request.promise.then(() => { if (usersRequest === request) usersRequest = null; }, () => { if (usersRequest === request) usersRequest = null; });
   }
   const data = await request.promise;
-  if (state.demo || revision !== state.viewRevision) return;
+  if (revision !== state.viewRevision) return;
   const users = Array.isArray(data.users) ? data.users : [];
   const nextNames = new Map(users.map(user => [Number(user.id), user.username]));
   const changed = nextNames.size !== state.userNames.size || [...nextNames].some(([id, name]) => state.userNames.get(id) !== name);
   if (changed) { state.userNames = nextNames; renderUserOptions(users); renderMessages(); }
 }
 function refreshLists() {
-  if (listRefreshPromise || state.demo || !state.user) return;
+  if (listRefreshPromise || !state.user) return;
   const revision = state.viewRevision;
   const refresh = Promise.all([loadUsers(revision), loadConversations(revision)]).catch(error => {
-    if (state.user && !state.demo && revision === state.viewRevision) notice(`Could not refresh lists: ${error.message}`);
+    if (state.user && revision === state.viewRevision) notice(`Could not refresh lists: ${error.message}`);
   });
   listRefreshPromise = refresh;
   refresh.then(() => { if (listRefreshPromise === refresh) listRefreshPromise = null; }, () => { if (listRefreshPromise === refresh) listRefreshPromise = null; });
 }
 function startListRefresh() { stopListRefresh(); listRefreshTimer = setInterval(refreshLists, 2500); }
 async function enter(user) {
+  if (!user || !Number.isInteger(user.id) || typeof user.username !== "string") {
+    showLogin();
+    notice("The server could not verify your session. Please sign in again.");
+    return;
+  }
   const revision = ++state.viewRevision;
   clearAccountState();
-  state.demo = false;
   state.user = user;
   $("#identity").textContent = user.username;
-  $("#demo-banner").hidden = true;
   $("#auth-view").hidden = true;
   $("#chat-view").hidden = false;
   try { await Promise.all([loadConversations(revision), loadUsers(revision)]); }
   catch (error) { if (revision === state.viewRevision) notice(`Could not load account data: ${error.message}`); }
-  if (state.demo || revision !== state.viewRevision) return;
+  if (revision !== state.viewRevision) return;
   connect($("#mode").value);
   startListRefresh();
 }
-function enterDemo() {
-  state.viewRevision += 1;
-  clearAccountState();
-  state.demo = true;
-  state.user = { id: 1, username: "Demo user" };
-  state.userNames = new Map([[2, "Yasmin"], [3, "Omar"]]);
-  state.conversations = [{ conversation_id: 101, kind: "direct", name: "Yasmin" }, { conversation_id: 102, kind: "direct", name: "Omar" }, { conversation_id: 103, kind: "group", name: "CSEN 503 Team" }];
-  const samples = [{ conversation_id: 101, sender_id: 2, text: "أهلًا! How are you? 👋" }, { conversation_id: 101, sender_id: 1, text: "Doing well!\nTesting Arabic العربية, emojis 🚀, and symbols <>& \"quotes\"." }, { conversation_id: 102, sender_id: 3, text: "Try a multiline message:\nLine two\nالسطر الثالث" }, { conversation_id: 103, sender_id: 2, text: "Team chat is ready ✅" }];
-  samples.forEach((item, index) => { const message = { ...item, message_id: index + 1 }; state.messages.set(message.message_id, message); state.seen.add(message.message_id); });
-  $("#identity").textContent = "Demo user";
-  $("#demo-banner").hidden = false;
-  $("#auth-view").hidden = true;
-  $("#chat-view").hidden = false;
-  renderConversations();
-  selectConversation(101, "Yasmin");
-  status("Demo mode — no server connection");
-}
 function selectConversation(id, name) { state.selectedId = id; $("#room-title").textContent = name; $("#send").disabled = false; renderMessages(); }
-$("#auth-toggle").addEventListener("click", () => { state.registering = !state.registering; $("#auth-title").textContent = state.registering ? "Create account" : "Sign in"; $("#auth-submit").textContent = state.registering ? "Register" : "Log in"; $("#auth-toggle").textContent = state.registering ? "Back to sign in" : "Create an account"; });
+$("#auth-toggle").addEventListener("click", () => { if (!state.logoutPending) setRegistrationMode(!state.registering); });
 $("#auth-form").addEventListener("submit", async event => {
   event.preventDefault();
+  if (state.logoutPending) return;
   notice();
   const revision = state.viewRevision;
   const credentials = { username: $("#username").value.trim(), password: $("#password").value };
@@ -325,7 +335,6 @@ $("#auth-form").addEventListener("submit", async event => {
 });
 $("#direct-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (state.demo) return;
   const revision = state.viewRevision;
   try {
     const data = await api("/api/conversations/direct", { method: "POST", body: JSON.stringify({ recipient_id: Number($("#user-select").value) }) }, revision);
@@ -336,7 +345,6 @@ $("#direct-form").addEventListener("submit", async event => {
 });
 $("#group-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (state.demo) return;
   const revision = state.viewRevision;
   const name = $("#group-name").value.trim();
   const member_ids = [...$("#group-users").selectedOptions].map(option => Number(option.value));
@@ -350,19 +358,32 @@ $("#group-form").addEventListener("submit", async event => {
     if (revision === state.viewRevision) selectConversation(data.conversation.conversation_id, data.conversation.name);
   } catch (error) { if (revision === state.viewRevision) notice(error.message); }
 });
-$("#compose").addEventListener("submit", async event => { event.preventDefault(); if (!state.selectedId) return; const text = $("#message").value; if (state.demo) { const id = Math.max(0, ...state.messages.keys()) + 1; state.messages.set(id, { message_id: id, conversation_id: state.selectedId, sender_id: state.user.id, text }); state.seen.add(id); $("#message").value = ""; renderMessages(); return; } const payload = { client_message_id: cryptoUuid(), conversation_id: state.selectedId, text }; const id = payload.client_message_id; state.failedMessages.set(id, payload); $("#message").value = ""; renderFailedMessages(); await sendPayload(id, payload); });
+$("#compose").addEventListener("submit", async event => { event.preventDefault(); if (!state.user || !state.selectedId) return; const text = $("#message").value; const payload = { client_message_id: cryptoUuid(), conversation_id: state.selectedId, text }; const id = payload.client_message_id; state.failedMessages.set(id, payload); $("#message").value = ""; renderFailedMessages(); await sendPayload(id, payload); });
 $("#mode").addEventListener("change", event => connect(event.target.value));
-$("#demo-mode").addEventListener("click", enterDemo);
-$("#logout").addEventListener("click", () => {
-  if (!state.demo && state.user) void api("/api/logout", { method: "POST" }).catch(() => {});
+$("#logout").addEventListener("click", async () => {
+  if (state.logoutPending || !state.user) return;
+  const revision = state.viewRevision;
+  state.logoutPending = true;
   showLogin();
+  $("#status").textContent = "Logging out…";
+  notice("Logging out…");
+  try {
+    await api("/api/logout", { method: "POST" }, revision);
+    notice("");
+  } catch (error) {
+    notice(`Logout could not be confirmed: ${error.message}. You can sign in after this request has ended.`);
+  } finally {
+    state.logoutPending = false;
+    setAuthenticationBusy(false);
+    $("#status").textContent = "Ready to sign in";
+  }
 });
 const startupRevision = state.viewRevision;
 api("/api/me").then(data => {
-  if (state.demo || startupRevision !== state.viewRevision) return;
+  if (startupRevision !== state.viewRevision) return;
   return enter(data.user);
-}).catch(() => {
-  if (state.demo || startupRevision !== state.viewRevision) return;
-  status("Ready to sign in");
-  if (!$("#auth-view").hidden) notice("");
+}).catch(error => {
+  if (startupRevision !== state.viewRevision || state.logoutPending) return;
+  status("Unable to reach the server");
+  if (!$("#auth-view").hidden) notice(`Could not restore your session: ${error.message}`);
 });
