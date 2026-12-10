@@ -2,7 +2,7 @@ import { createHttpClient } from "/http-client.js";
 import { createWebSocketClient } from "/websocket-client.js";
 
 const $ = selector => document.querySelector(selector);
-const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), noticeMessageId: null, userNames: new Map(), adapter: null, mode: "ws", registering: false, logoutPending: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
+const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), confirmedClientMessageIds: new Set(), noticeMessageId: null, userNames: new Map(), adapter: null, mode: "ws", registering: false, logoutPending: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
 const unknownConversationIds = new Set();
 let conversationRefreshPromise = null;
 let unknownConversationVersion = 0;
@@ -65,6 +65,7 @@ function clearAccountState() {
   state.seen.clear();
   state.messages.clear();
   state.failedMessages.clear();
+  state.confirmedClientMessageIds.clear();
   state.userNames.clear();
   unknownConversationIds.clear();
   unknownConversationVersion += 1;
@@ -152,7 +153,10 @@ function applyBatch(batch) {
   for (const msg of batch) {
     if (!msg || !Number.isInteger(msg.message_id)) continue;
     changed = addMessage(msg, true) || changed;
-    if (msg.sender_id === state.user?.id && typeof msg.client_message_id === "string" && state.failedMessages.delete(msg.client_message_id)) {
+    if (msg.sender_id === state.user?.id && typeof msg.client_message_id === "string" && state.failedMessages.has(msg.client_message_id)) {
+      // Keep the delivery confirmation so a late send rejection cannot restore its warning.
+      state.confirmedClientMessageIds.add(msg.client_message_id);
+      state.failedMessages.delete(msg.client_message_id);
       changed = true;
       if (state.noticeMessageId === msg.client_message_id) notice("");
     }
@@ -200,6 +204,12 @@ async function sendPayload(id, payload) {
     notice("");
   } catch (error) {
     if (revision !== state.viewRevision) return;
+    if (state.confirmedClientMessageIds.has(id)) {
+      state.failedMessages.delete(id);
+      if (state.noticeMessageId === id) notice("");
+      renderFailedMessages();
+      return;
+    }
     if (error.permanent || [403, 404, 422].includes(error.statusCode)) state.failedMessages.delete(id);
     notice(error.message, state.failedMessages.has(id) ? id : null);
     renderFailedMessages();
