@@ -63,5 +63,28 @@ async def direct_chat(payload: NewDirectChat, request: Request):
 
 
 @router.post("/api/conversations/group", status_code=201)
-async def group_chat(request: NewGroup):
-    raise HTTPException(501, "Group creation is a starter stub")
+async def group_chat(payload: NewGroup, request: Request):
+    # Identify the authenticated creator.
+    user_id = accounts.require_user_id(request)
+
+    # Create the group and its memberships.
+    try:
+        conversation = storage.create_group_conversation(
+            user_id,
+            payload.name,
+            payload.member_ids
+        )
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc)
+        )
+
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc)
+        )
+
+    return {"conversation": conversation}
