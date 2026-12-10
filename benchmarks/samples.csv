@@ -1,0 +1,101 @@
+metric,scenario,protocol,sample,unit,value
+online_dispatch_latency,Direct,HTTP long polling,1,ms,5.0532
+online_dispatch_latency,Direct,HTTP long polling,2,ms,5.4526
+online_dispatch_latency,Direct,HTTP long polling,3,ms,5.5079
+online_dispatch_latency,Direct,HTTP long polling,4,ms,4.8633
+online_dispatch_latency,Direct,HTTP long polling,5,ms,5.6936
+online_dispatch_latency,Direct,HTTP long polling,6,ms,4.9339
+online_dispatch_latency,Direct,HTTP long polling,7,ms,5.2623
+online_dispatch_latency,Direct,HTTP long polling,8,ms,4.8008
+online_dispatch_latency,Direct,HTTP long polling,9,ms,5.168
+online_dispatch_latency,Direct,HTTP long polling,10,ms,6.1315
+online_dispatch_latency,Direct,HTTP long polling,11,ms,5.0292
+online_dispatch_latency,Direct,HTTP long polling,12,ms,5.5026
+online_dispatch_latency,Direct,HTTP long polling,13,ms,5.357
+online_dispatch_latency,Direct,HTTP long polling,14,ms,5.0857
+online_dispatch_latency,Direct,HTTP long polling,15,ms,5.1767
+online_dispatch_latency,Direct,HTTP long polling,16,ms,4.871
+online_dispatch_latency,Direct,HTTP long polling,17,ms,5.255
+online_dispatch_latency,Direct,HTTP long polling,18,ms,5.3135
+online_dispatch_latency,Direct,HTTP long polling,19,ms,5.6097
+online_dispatch_latency,Direct,HTTP long polling,20,ms,5.1725
+online_dispatch_latency,Direct,HTTP long polling,21,ms,4.888
+online_dispatch_latency,Direct,HTTP long polling,22,ms,5.7657
+online_dispatch_latency,Direct,HTTP long polling,23,ms,5.2371
+online_dispatch_latency,Direct,HTTP long polling,24,ms,6.2211
+online_dispatch_latency,Direct,HTTP long polling,25,ms,6.1854
+online_dispatch_latency,Direct,HTTP long polling,26,ms,5.3714
+online_dispatch_latency,Direct,HTTP long polling,27,ms,5.2402
+online_dispatch_latency,Direct,HTTP long polling,28,ms,5.304
+online_dispatch_latency,Direct,HTTP long polling,29,ms,5.6858
+online_dispatch_latency,Direct,HTTP long polling,30,ms,5.725
+online_dispatch_latency,Direct,WebSocket,1,ms,4.8765
+online_dispatch_latency,Direct,WebSocket,2,ms,5.0004
+online_dispatch_latency,Direct,WebSocket,3,ms,5.589
+online_dispatch_latency,Direct,WebSocket,4,ms,4.877
+online_dispatch_latency,Direct,WebSocket,5,ms,5.0962
+online_dispatch_latency,Direct,WebSocket,6,ms,4.989
+online_dispatch_latency,Direct,WebSocket,7,ms,5.0946
+online_dispatch_latency,Direct,WebSocket,8,ms,5.3175
+online_dispatch_latency,Direct,WebSocket,9,ms,5.2664
+online_dispatch_latency,Direct,WebSocket,10,ms,5.3222
+online_dispatch_latency,Direct,WebSocket,11,ms,5.2467
+online_dispatch_latency,Direct,WebSocket,12,ms,4.8308
+online_dispatch_latency,Direct,WebSocket,13,ms,5.1247
+online_dispatch_latency,Direct,WebSocket,14,ms,5.491
+online_dispatch_latency,Direct,WebSocket,15,ms,5.3888
+online_dispatch_latency,Direct,WebSocket,16,ms,5.1502
+online_dispatch_latency,Direct,WebSocket,17,ms,5.2799
+online_dispatch_latency,Direct,WebSocket,18,ms,5.4555
+online_dispatch_latency,Direct,WebSocket,19,ms,5.1896
+online_dispatch_latency,Direct,WebSocket,20,ms,4.9235
+online_dispatch_latency,Direct,WebSocket,21,ms,5.2546
+online_dispatch_latency,Direct,WebSocket,22,ms,4.6797
+online_dispatch_latency,Direct,WebSocket,23,ms,4.8219
+online_dispatch_latency,Direct,WebSocket,24,ms,5.507
+online_dispatch_latency,Direct,WebSocket,25,ms,5.1057
+online_dispatch_latency,Direct,WebSocket,26,ms,4.8222
+online_dispatch_latency,Direct,WebSocket,27,ms,4.9037
+online_dispatch_latency,Direct,WebSocket,28,ms,5.8267
+online_dispatch_latency,Direct,WebSocket,29,ms,5.3015
+online_dispatch_latency,Direct,WebSocket,30,ms,5.3138
+unique_message_throughput,Two direct chats,HTTP long polling,1,msg/s,60.80698531189027
+unique_message_throughput,Two direct chats,HTTP long polling,2,msg/s,62.50443000147635
+unique_message_throughput,Two direct chats,HTTP long polling,3,msg/s,61.98722232591307
+unique_message_throughput,Two direct chats,HTTP long polling,4,msg/s,66.02781236718093
+unique_message_throughput,Two direct chats,HTTP long polling,5,msg/s,64.16494394486331
+unique_message_throughput,Two direct chats,HTTP long polling,6,msg/s,62.92504293375679
+unique_message_throughput,Two direct chats,HTTP long polling,7,msg/s,65.26750965747023
+unique_message_throughput,Two direct chats,HTTP long polling,8,msg/s,66.56501744735672
+unique_message_throughput,Two direct chats,HTTP long polling,9,msg/s,60.80722934717419
+unique_message_throughput,Two direct chats,HTTP long polling,10,msg/s,63.67595966357189
+unique_message_throughput,Two direct chats,WebSocket,1,msg/s,93.05934552665123
+unique_message_throughput,Two direct chats,WebSocket,2,msg/s,103.95555026999335
+unique_message_throughput,Two direct chats,WebSocket,3,msg/s,107.25383421731944
+unique_message_throughput,Two direct chats,WebSocket,4,msg/s,99.21625114569967
+unique_message_throughput,Two direct chats,WebSocket,5,msg/s,107.80385648891895
+unique_message_throughput,Two direct chats,WebSocket,6,msg/s,98.49515167465397
+unique_message_throughput,Two direct chats,WebSocket,7,msg/s,100.93002985308422
+unique_message_throughput,Two direct chats,WebSocket,8,msg/s,106.10820362843369
+unique_message_throughput,Two direct chats,WebSocket,9,msg/s,105.81663458659028
+unique_message_throughput,Two direct chats,WebSocket,10,msg/s,102.29388932108057
+offline_catch_up,Direct,WebSocket,1,ms,137.2000000178814
+offline_catch_up,Direct,WebSocket,2,ms,115.30000001192093
+offline_catch_up,Direct,WebSocket,3,ms,126.90000000596046
+offline_catch_up,Direct,WebSocket,4,ms,163.59999999403954
+offline_catch_up,Direct,WebSocket,5,ms,134.89999997615814
+offline_catch_up,Direct,WebSocket,6,ms,190.09999999403954
+offline_catch_up,Direct,WebSocket,7,ms,162.7000000178814
+offline_catch_up,Direct,WebSocket,8,ms,111.30000001192093
+offline_catch_up,Direct,WebSocket,9,ms,160.89999997615814
+offline_catch_up,Direct,WebSocket,10,ms,174.7999999821186
+offline_catch_up,Group,WebSocket,1,ms,122.7999999821186
+offline_catch_up,Group,WebSocket,2,ms,89.60000002384186
+offline_catch_up,Group,WebSocket,3,ms,147.80000001192093
+offline_catch_up,Group,WebSocket,4,ms,828.9000000059605
+offline_catch_up,Group,WebSocket,5,ms,143
+offline_catch_up,Group,WebSocket,6,ms,128.09999999403954
+offline_catch_up,Group,WebSocket,7,ms,155.2999999821186
+offline_catch_up,Group,WebSocket,8,ms,147.80000001192093
+offline_catch_up,Group,WebSocket,9,ms,134
+offline_catch_up,Group,WebSocket,10,ms,140.90000000596046

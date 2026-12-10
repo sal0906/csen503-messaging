@@ -1,106 +1,69 @@
-# CSEN 503 — Real-Time Client-Server Messaging
+# CSEN 503 - Real-Time Client-Server Messaging
 
-Four-person project starter for the CSEN 503 messaging-system project. The laptop runs a Python/FastAPI server; each team member's phone uses the same mobile-friendly browser client. The starter is a scaffold: the server page can run, but messaging, accounts, persistence, groups, and metrics still need implementation.
+A Python/FastAPI server on a laptop serves a browser chat app that phones can use on the same Wi-Fi or hotspot. Users can register, sign in, exchange direct and group messages, and recover missed messages after reconnecting. SQLite preserves accounts and chat history across server restarts.
 
-## Final team decisions
+The chat supports **WebSocket** and **HTTP long polling**. Both use the same message store and conversation history, so you can switch protocols using **Messaging mode**. The [design report](CSEN%20503%20Design%20Report.pdf) describes the protocols, features, and measured performance.
 
-Read these before coding:
+## Run locally
 
-- [Team decisions and ownership](docs/TEAM_DECISIONS.md)
-- [Six-day work plan, dependencies, handoffs and physical meetups](docs/WORK_PLAN.md)
-- [Exact API and protocol contract](docs/INTERFACE.md)
-- [Evaluation rehearsal checklist](docs/DEMO.md)
-- [Performance measurement plan](benchmarks/README.md)
+You need Python 3.10 or later and a modern browser. Python includes SQLite.
 
-Treat these documents as the team's agreed baseline. Do not independently change routes, message fields, authentication, database contracts, cursor rules, or notification behavior. If a change is necessary, agree on it, update `docs/INTERFACE.md`, and tell all four members before implementing it.
+Open a terminal in the project directory and create a virtual environment:
 
-## Requirements
-
-- Python 3.10 or later
-- Git and access to the shared GitHub repository
-- A code editor and a modern browser
-- Four phones for the main demonstration; a laptop browser is also used as an extra client during the concurrency test
-
-No separate SQLite installation is needed; Python's `sqlite3` module is used. Password hashing uses Python's standard library, so no extra package is required for it.
-
-## Run the starter
-
-Open a terminal in this project directory.
-
-```bash
+```text
 python -m venv .venv
 ```
 
-Activate the environment:
+Activate it:
 
-```bash
+```powershell
 # Windows PowerShell
 .\.venv\Scripts\Activate.ps1
+```
 
-# macOS / Linux
+```bash
+# macOS or Linux
 source .venv/bin/activate
 ```
 
-Install dependencies and start the server:
+Install the dependencies and start Uvicorn:
 
-```bash
+```text
 python -m pip install -r requirements.txt
 python -m uvicorn server.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 5 --ws-ping-timeout 5
 ```
 
-Open `http://localhost:8000` on the laptop. Find the laptop's LAN IPv4 address and open `http://<laptop-LAN-IP>:8000` on each phone connected to the same Wi-Fi/hotspot. The metrics page will be at `http://<laptop-LAN-IP>:8000/metrics.html`.
+- **Laptop.** Open [the chat](http://localhost:8000/), [live metrics](http://localhost:8000/metrics.html), or [the health endpoint](http://localhost:8000/health).
+- **Phones.** Join the laptop's Wi-Fi or hotspot. Find the laptop's Wi-Fi IPv4 address with `ipconfig` on Windows, then open `http://<laptop-ip>:8000` on each phone. If a phone cannot connect, check that the firewall allows TCP port 8000 and that the network permits devices to reach each other.
+- **Persistence.** Startup creates `data/messaging.sqlite3` automatically. Keep that file to preserve accounts and messages between runs. The demo uses plain HTTP on a local network.
 
-If a phone cannot connect, check the laptop firewall and confirm that the Wi-Fi/hotspot does not enable client isolation. Do not use `localhost` on a phone: it refers to the phone itself. Keep the server bound to `0.0.0.0`.
+## Use the chat
 
-The starter currently only shows a server check and local preview. The assigned members must implement the API contracts before the messaging evaluation works.
+1. Register an account on each phone and sign in.
+2. Select another account and click **Open chat** to create a direct conversation. For a group, open **Create group**, enter a name, and select at least two other users.
+3. Send a message. Use **Messaging mode** to switch between **WebSocket** and **HTTP long polling**. After reconnecting, the browser requests messages newer than its last synced message ID.
 
-## Ownership — one owner per implementation file
+The [metrics dashboard](http://localhost:8000/metrics.html) shows active browser clients, accepted unique messages per second, and average online dispatch latency.
 
-| Member | Branch name | Files owned | Main responsibility |
-|---|---|---|---|
-| 1 | `member-1-websocket` | `server/main.py`, `server/chat_service.py`, `server/websocket_chat.py`, `server/contracts.py` | Startup wiring, shared send/sync/notification engine, WebSocket protocol, connection cleanup and concurrency |
-| 2 | `member-2-http-metrics` | `server/http_chat.py`, `server/metrics.py`, `client/metrics.html`, `client/metrics.css`, `client/metrics.js`, `benchmarks/` | HTTP long polling, live metrics dashboard, performance measurements and results |
-| 3 | `member-3-storage-groups` | `server/accounts.py`, `server/storage.py`, `server/groups.py` | Registration/login, sessions, SQLite, direct/group conversations, membership and persistent history |
-| 4 | `member-4-client` | `client/index.html`, `client/styles.css`, `client/app.js`, `client/websocket-client.js`, `client/http-client.js` | Entire phone client, both browser adapters, automatic reconnect, chat list and message display |
-| All four | Shared documents | `docs/TEAM_DECISIONS.md`, `docs/INTERFACE.md`, `docs/DEMO.md`, `README.md` | Read and follow the contracts; agree before changing them; each member writes their report bullets and understands the whole system |
+## Project layout
 
-`server/contracts.py` has one editor (Member 1) to avoid merge conflicts. Other members request changes rather than editing it independently. Member 1 must not implement database SQL; Member 3 owns that. Member 4 does not implement backend conversation routes; Member 3 owns `server/groups.py`.
+| Path | Responsibility |
+| --- | --- |
+| `server/main.py`, `server/contracts.py`, `server/chat_service.py`, `server/websocket_chat.py` | Member 1. Startup, protocol models, shared messaging and WebSocket connections |
+| `server/http_chat.py`, `server/metrics.py`, `client/metrics.*`, `benchmarks/` | Member 2. HTTP long polling, metrics dashboard, and performance measurements |
+| `server/accounts.py`, `server/storage.py`, `server/groups.py` | Member 3. Accounts, sessions, SQLite, conversations, and membership |
+| `client/app.js`, `client/index.html`, `client/styles.css`, browser adapters | Member 4. Phone UI, protocol switching, and reconnect behavior |
 
-**Coordination:** Member 2 creates the shared repository, coordinates the PR/merge queue and schedules integration checks. This does not transfer ownership of anyone else's code: each member remains responsible for reviewing and testing their own files. Follow [docs/WORK_PLAN.md](docs/WORK_PLAN.md) for the exact daily handoffs and deadlines.
+- [API and protocol contract](docs/INTERFACE.md)
+- [Design decisions](docs/TEAM_DECISIONS.md)
+- [Demo and evaluation checklist](docs/DEMO.md)
+- [Benchmark methods and results](benchmarks/README.md)
 
-Member 2 owns a separate `client/metrics.css` so the metrics dashboard does not need to edit Member 4's `client/styles.css`.
+## Tests
 
-## Git workflow
+From the project directory with the virtual environment active:
 
-1. One person creates the shared GitHub repository and pushes the unmodified starter as the baseline `main` commit.
-2. Everyone clones that same repository and creates their assigned branch from the baseline.
-3. Do not push directly to `main`. Open a pull request when a coherent part is ready.
-4. Merge one pull request at a time. After each merge, everyone runs `git fetch origin` then `git merge origin/main` in their branch, resolves conflicts with the file owner, and retests their part.
-5. Keep commits meaningful and use each member's own GitHub account. Do not squash away individual contributions.
-6. Never commit `.venv/`, SQLite database files, `.env`, caches, or generated benchmark output that is not intentionally part of the report.
-
-Suggested branch commands (replace the branch name as appropriate):
-
-```bash
-git switch -c member-1-websocket
+```text
+python -m pip install pytest httpx
+python -m pytest -q
 ```
-
-## Non-negotiable integration rules
-
-- Both protocols use the same shared message service, database, authorization, and per-user synchronization cursor.
-- Save a message before notifying recipients.
-- A client generates one UUID per outgoing message and reuses it for every retry.
-- SQLite prevents duplicate inserts; the browser separately deduplicates display by `message_id`.
-- The authenticated session determines `sender_id`; never trust a sender ID supplied by the browser.
-- Every message belongs to exactly one `conversation_id`. Direct and group logs stay separate.
-- The server checks conversation membership on send and sync.
-- Reconnection is automatic. No refresh, reopen, or manual sync button may be required.
-- Do not add unrequested features (read receipts, typing indicators, editing/deleting, attachments, E2E encryption, native apps, etc.). A usable responsive interface is enough; the rubric says visual styling is not graded.
-
-## Six-day execution plan
-
-See [docs/WORK_PLAN.md](docs/WORK_PLAN.md) for the specific owner-by-owner tasks, dependency handoffs, end-of-day finish lines, merge process, physical integration sessions, and contingency rules for Days 1–6.
-
-## Submission/documentation reminder
-
-Keep the README and the design PDF in the GitHub repository. The PDF is at most 3 pages, single-spaced, 11–12 pt, with headings and bullet points. V1 says the printed copy is no longer required. Each member must be able to locate and explain their code quickly and explain the full message lifecycle.

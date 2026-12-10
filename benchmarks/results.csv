@@ -1,1 +1,7 @@
 metric,scenario,protocol,payload_bytes,client_count,distance_or_network,sample_count,average,median,notes
+online_dispatch_latency,Direct,HTTP long polling,256,4,"Windows loopback (127.0.0.1, 0 m)",30,5.36,5.28,Unit ms. One sender and one waiting recipient. Two additional clients. 3 warm-ups excluded.
+online_dispatch_latency,Direct,WebSocket,256,4,"Windows loopback (127.0.0.1, 0 m)",30,5.17,5.17,Unit ms. One sender and one already-connected recipient. Two additional clients. 3 warm-ups excluded.
+unique_message_throughput,Two direct chats,HTTP long polling,256,4,"Windows loopback (127.0.0.1, 0 m)",10,63.5,63.3,"Unit msg/s. Two senders, 100 messages per burst. One recipient and one additional client. 1 warm-up excluded."
+unique_message_throughput,Two direct chats,WebSocket,256,4,"Windows loopback (127.0.0.1, 0 m)",10,102.5,103.1,"Unit msg/s. Two senders, 100 messages per burst. One recipient and one additional client. 1 warm-up excluded."
+offline_catch_up,Direct,WebSocket,256,4,"Windows loopback (127.0.0.1, 0 m)",10,147.8,149.0,Unit ms. Two-member chat. 20 missed messages per trial. Headless Chrome. 1 warm-up excluded.
+offline_catch_up,Group,WebSocket,256,4,"Windows loopback (127.0.0.1, 0 m)",10,203.8,142.0,Unit ms. Three-member group. 20 missed messages per trial. Headless Chrome. 1 warm-up excluded.
