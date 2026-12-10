@@ -27,9 +27,9 @@
       <select id="mode"><option value="ws">WebSocket</option><option value="http">HTTP long polling</option></select>
       <section><h2>Conversations</h2><ul id="conversation-list"></ul>
         <form id="direct-form"><label for="user-select">Start direct chat</label><select id="user-select" required></select><button>Open chat</button></form>
-        <details><summary>Create group</summary><form id="group-form"><label>Group name <input id="group-name" required maxlength="80"></label><label for="group-users">Participants (select at least two)</label><select id="group-users" multiple required></select><button>Create group</button></form></details>
+        <details><summary>Create group</summary><form id="group-form"><label>Group name <input id="group-name" required maxlength="50"></label><label for="group-users">Participants (select at least two)</label><select id="group-users" multiple required></select><button>Create group</button></form></details>
       </section>
-      <section id="room" aria-live="polite"><h2 id="room-title">Choose a conversation</h2><ol id="messages"></ol><div id="failed-messages" aria-live="polite"></div>
+      <section id="room" aria-live="polite"><h2 id="room-title">Choose a conversation</h2><ul id="messages"></ul><div id="failed-messages" aria-live="polite"></div>
         <form id="compose"><label for="message">Message</label><textarea id="message" required maxlength="4000"></textarea><button id="send" type="submit" disabled>Send</button></form>
       </section>
     </section>
