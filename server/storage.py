@@ -432,7 +432,82 @@ def get_or_create_direct_conversation(user_id: int, recipient_id: int) -> dict:
 
 
 def create_group_conversation(creator_id: int, name: str, other_member_ids: list[int]) -> dict:
-    raise NotImplementedError("Member 3: create a group and all memberships atomically")
+    name = name.strip()
+
+    # Validate the group name.
+    if not 1 <= len(name) <= 50:
+        raise ValueError("Group name must be between 1 and 50 characters")
+
+    # Validate the number of members.
+    if len(other_member_ids) < 2:
+        raise ValueError("A group requires at least two other members")
+
+    # The creator is automatically included.
+    if creator_id in other_member_ids:
+        raise ValueError("The creator must not be included in member_ids")
+
+    # Reject duplicate members.
+    if len(set(other_member_ids)) != len(other_member_ids):
+        raise ValueError("Duplicate member IDs are not allowed")
+
+    # Reject invalid user IDs.
+    if any(user_id <= 0 for user_id in other_member_ids):
+        raise ValueError("Member IDs must be positive")
+
+    # Combine the creator with the other members.
+    member_ids = sorted([creator_id, *other_member_ids])
+
+    now = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+
+        # Verify that all members exist.
+        placeholders = ", ".join("?" for _ in member_ids)
+
+        count = connection.execute(
+            f"SELECT COUNT(*) FROM users WHERE id IN ({placeholders})",
+            member_ids
+        ).fetchone()[0]
+
+        if count != len(member_ids):
+            raise LookupError("One or more group members do not exist")
+
+        # Create the group conversation.
+        cursor = connection.execute(
+            """
+            INSERT INTO conversations (
+                kind, name, direct_pair_key, created_by, created_at
+            )
+            VALUES ('group', ?, NULL, ?, ?)
+            """,
+            (name, creator_id, now)
+        )
+
+        conversation_id = cursor.lastrowid
+
+        # Insert all group memberships.
+        connection.executemany(
+            """
+            INSERT INTO conversation_members (
+                conversation_id, user_id, joined_at
+            )
+            VALUES (?, ?, ?)
+            """,
+            [
+                (conversation_id, user_id, now)
+                for user_id in member_ids
+            ]
+        )
+
+        return {
+            "conversation_id": conversation_id,
+            "kind": "group",
+            "name": name,
+            "member_ids": member_ids
+        }
 
 
 def get_conversation_members(conversation_id: int) -> list[int]:
