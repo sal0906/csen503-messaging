@@ -2,60 +2,361 @@ import { createHttpClient } from "/http-client.js";
 import { createWebSocketClient } from "/websocket-client.js";
 
 const $ = selector => document.querySelector(selector);
-const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), adapter: null, mode: "ws", registering: false, demo: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
+const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), userNames: new Map(), adapter: null, mode: "ws", registering: false, demo: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
 const unknownConversationIds = new Set();
 let conversationRefreshPromise = null;
+let unknownConversationVersion = 0;
+let conversationRequest = null;
+let usersRequest = null;
+let listRefreshTimer = null;
+let listRefreshPromise = null;
+let renderedConversationId = null;
+let adapterGeneration = 0;
+const renderedMessageElements = new Map();
 if (!state.clientId) { state.clientId = cryptoUuid(); sessionStorage.setItem("client_instance_id", state.clientId); }
 function cryptoUuid() { const bytes = new Uint8Array(16); crypto.getRandomValues(bytes); bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128; const h = [...bytes].map(x => x.toString(16).padStart(2, "0")).join(""); return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`; }
 function notice(text = "") { $("#notice").textContent = text; }
-async function api(path, options = {}) { const response = await fetch(path, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers } }); if (response.status === 401) { showLogin(); throw new Error("Please log in again."); } const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`); return data; }
-function showLogin() { state.viewRevision += 1; state.adapter?.disconnect(); state.adapter = null; state.user = null; state.demo = false; $("#demo-banner").hidden = true; $("#chat-view").hidden = true; $("#auth-view").hidden = false; }
+function formatErrorDetail(value) {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.map(formatErrorDetail).filter(Boolean).join("; ");
+  if (!value || typeof value !== "object") return "";
+  if (typeof value.msg === "string") {
+    const location = Array.isArray(value.loc) ? value.loc.filter(part => !["body", "query", "path"].includes(part)).join(".") : "";
+    return location ? `${location}: ${value.msg}` : value.msg;
+  }
+  for (const key of ["detail", "error", "message"]) {
+    const message = formatErrorDetail(value[key]);
+    if (message) return message;
+  }
+  return "";
+}
+function apiErrorMessage(bodyText, statusCode) {
+  if (statusCode >= 500) return `Server error (${statusCode}). Please try again.`;
+  let payload;
+  let parsed = false;
+  try { payload = JSON.parse(bodyText); parsed = true; } catch {}
+  let message = formatErrorDetail(payload);
+  if (!message && !parsed && bodyText && !/^[\s]*[\[{]/.test(bodyText) && !/<(?:!doctype|html|body)\b/i.test(bodyText) && !/(?:traceback|stack trace|internal server error)/i.test(bodyText)) message = bodyText.trim();
+  if (!message || message.length > 500) return `Request failed (HTTP ${statusCode})`;
+  return `${message} (HTTP ${statusCode})`;
+}
+async function api(path, options = {}, revision = state.viewRevision) {
+  const response = await fetch(path, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers } });
+  if (response.status === 401) {
+    if (revision === state.viewRevision && ["/api/login", "/api/register"].includes(path)) {
+      throw new Error(apiErrorMessage(await response.text().catch(() => ""), response.status));
+    }
+    if (revision === state.viewRevision) showLogin();
+    throw new Error("Please log in again.");
+  }
+  if (!response.ok) throw new Error(apiErrorMessage(await response.text().catch(() => ""), response.status));
+  return response.json();
+}
+function stopListRefresh() { clearInterval(listRefreshTimer); listRefreshTimer = null; }
+function clearAccountState() {
+  stopListRefresh();
+  adapterGeneration += 1;
+  state.adapter?.disconnect();
+  state.adapter = null;
+  state.user = null;
+  state.conversations = [];
+  state.selectedId = null;
+  state.cursor = 0;
+  state.seen.clear();
+  state.messages.clear();
+  state.failedMessages.clear();
+  state.userNames.clear();
+  unknownConversationIds.clear();
+  unknownConversationVersion += 1;
+  conversationRefreshPromise = null;
+  conversationRequest = null;
+  usersRequest = null;
+  listRefreshPromise = null;
+  renderedConversationId = null;
+  renderedMessageElements.clear();
+  $("#identity").textContent = "";
+  $("#conversation-list").replaceChildren();
+  $("#messages").replaceChildren();
+  $("#failed-messages").replaceChildren();
+  $("#user-select").replaceChildren();
+  $("#group-users").replaceChildren();
+  $("#message").value = "";
+  $("#group-name").value = "";
+  $("#password").value = "";
+  $("#room-title").textContent = "Choose a conversation";
+  $("#send").disabled = true;
+  notice("");
+}
+function showLogin() { state.viewRevision += 1; clearAccountState(); state.demo = false; notice(""); $("#status").textContent = "Ready to sign in"; $("#demo-banner").hidden = true; $("#chat-view").hidden = true; $("#auth-view").hidden = false; }
 function status(value) { $("#status").textContent = ({ connecting: "Connecting…", connected: "Connected", reconnecting: "Connection interrupted; reconnecting…", unauthorized: "Session expired" })[value] || value; if (value === "unauthorized") showLogin(); }
 function hasConversation(id) { return state.conversations.some(conv => conv.conversation_id === id); }
 function refreshUnknownConversations() {
   if (conversationRefreshPromise || state.demo || !state.user || unknownConversationIds.size === 0) return;
-  conversationRefreshPromise = loadConversations().catch(error => {
+  const revision = state.viewRevision;
+  const activeRequest = conversationRequest?.revision === revision ? conversationRequest : null;
+  const versionAtRequestStart = activeRequest ? activeRequest.unknownVersion : unknownConversationVersion;
+  const refresh = loadConversations().catch(error => {
     // Messages are already in the shared store; a failed refresh must not lose them.
-    notice(`Could not refresh conversations: ${error.message}`);
+    if (revision === state.viewRevision) notice(`Could not refresh conversations: ${error.message}`);
   }).finally(() => {
+    if (revision !== state.viewRevision) return;
     for (const id of unknownConversationIds) if (hasConversation(id)) unknownConversationIds.delete(id);
-    conversationRefreshPromise = null;
+    if (conversationRefreshPromise === refresh) conversationRefreshPromise = null;
+    // A newly unknown ID may have arrived after the in-flight request's snapshot.
+    if (unknownConversationIds.size > 0 && unknownConversationVersion !== versionAtRequestStart) refreshUnknownConversations();
   });
+  conversationRefreshPromise = refresh;
 }
 function ensureConversationKnown(id) {
   if (!Number.isInteger(id) || hasConversation(id) || state.demo || !state.user) return;
-  unknownConversationIds.add(id);
-  refreshUnknownConversations();
+  if (!unknownConversationIds.has(id)) {
+    unknownConversationIds.add(id);
+    unknownConversationVersion += 1;
+    refreshUnknownConversations();
+  }
 }
 function addMessage(msg, advanceCursor = false) {
-  if (!msg || !Number.isInteger(msg.message_id)) return;
+  if (!msg || !Number.isInteger(msg.message_id)) return false;
   if (advanceCursor) state.cursor = Math.max(state.cursor, msg.message_id);
+  let added = false;
   if (!state.seen.has(msg.message_id)) {
     state.seen.add(msg.message_id);
     state.messages.set(msg.message_id, msg);
+    added = true;
   }
   ensureConversationKnown(msg.conversation_id);
+  return added;
 }
-function applyBatch(batch) { if (!Array.isArray(batch)) return; for (const msg of batch) addMessage(msg, true); renderMessages(); }
-function renderMessages() { const list = $("#messages"); list.replaceChildren(); [...state.messages.values()].filter(m => m.conversation_id === state.selectedId).sort((a,b) => a.message_id-b.message_id).forEach(msg => { const item = document.createElement("li"); item.textContent = `${msg.sender_id === state.user.id ? "You" : `User ${msg.sender_id}`}: ${msg.text}`; list.append(item); }); renderFailedMessages(); }
+function applyBatch(batch) { if (!Array.isArray(batch)) return; let added = false; for (const msg of batch) added = addMessage(msg, true) || added; if (added) renderMessages(); }
+function senderLabel(msg) { const name = state.userNames.get(msg.sender_id); return `${msg.sender_id === state.user.id ? "You" : (name || `User ${msg.sender_id}`)}: ${msg.text}`; }
+function renderMessages() {
+  const list = $("#messages");
+  if (renderedConversationId !== state.selectedId) {
+    list.replaceChildren();
+    renderedMessageElements.clear();
+    renderedConversationId = state.selectedId;
+  }
+  const visible = [...state.messages.values()].filter(msg => msg.conversation_id === state.selectedId).sort((a, b) => a.message_id - b.message_id);
+  const visibleIds = new Set(visible.map(msg => msg.message_id));
+  visible.forEach((msg, index) => {
+    let item = renderedMessageElements.get(msg.message_id);
+    if (!item) {
+      item = document.createElement("li");
+      item.dataset.messageId = String(msg.message_id);
+      renderedMessageElements.set(msg.message_id, item);
+    }
+    const label = senderLabel(msg);
+    if (item.textContent !== label) item.textContent = label;
+    const current = list.children[index];
+    if (current !== item) list.insertBefore(item, current || null);
+  });
+  for (const [id, item] of renderedMessageElements) {
+    if (!visibleIds.has(id)) { item.remove(); renderedMessageElements.delete(id); }
+  }
+  renderFailedMessages();
+}
 function renderFailedMessages() { const host = $("#failed-messages"); host.replaceChildren(); for (const [id, payload] of state.failedMessages) { if (payload.conversation_id !== state.selectedId) continue; const row = document.createElement("p"), label = document.createElement("span"), button = document.createElement("button"); label.textContent = `Not sent: ${payload.text} `; button.type = "button"; button.textContent = "Retry"; button.addEventListener("click", () => sendPayload(id, payload)); row.append(label, button); host.append(row); } }
-async function sendPayload(id, payload) { try { const result = await state.adapter.send(payload); state.failedMessages.delete(id); if (result && Number.isInteger(result.message_id)) addAcknowledgedMessage(result); else renderFailedMessages(); notice(""); } catch (error) { notice(error.message); renderFailedMessages(); } }
-function addAcknowledgedMessage(msg) { addMessage(msg); renderMessages(); }
-function connect(mode) { state.mode = mode; if (state.demo) { state.adapter?.disconnect(); state.adapter = null; status(`Demo preview — ${mode === "http" ? "HTTP long polling" : "WebSocket"} selected; no server connection`); return; } state.adapter?.disconnect(); state.adapter = mode === "http" ? createHttpClient() : createWebSocketClient(); state.adapter.connect({ clientId: state.clientId, getCursor: () => state.cursor, onBatch: applyBatch, onStatus: status, onAck: msg => { if (msg && Number.isInteger(msg.message_id) && !state.seen.has(msg.message_id)) { addAcknowledgedMessage(msg); } } }); }
-function renderConversations() { const list = $("#conversation-list"); list.replaceChildren(); state.conversations.forEach(conv => { const li = document.createElement("li"), button = document.createElement("button"); button.type = "button"; button.textContent = `${conv.kind === "group" ? "# " : ""}${conv.name}`; button.addEventListener("click", () => { state.selectedId = conv.conversation_id; $("#room-title").textContent = conv.name; $("#send").disabled = false; renderMessages(); }); li.append(button); list.append(li); }); }
-async function loadConversations(revision = state.viewRevision) { const data = await api("/api/conversations"); if (state.demo || revision !== state.viewRevision) return; state.conversations = data.conversations; renderConversations(); }
-async function loadUsers(revision = state.viewRevision) { const data = await api("/api/users"); if (state.demo || revision !== state.viewRevision) return; for (const selector of ["#user-select", "#group-users"]) { const el = $(selector); el.replaceChildren(); data.users.forEach(user => { const option = document.createElement("option"); option.value = user.id; option.textContent = user.username; el.append(option); }); } }
-async function enter(user) { const revision = ++state.viewRevision; state.user = user; state.demo = false; state.cursor = 0; state.seen.clear(); state.messages.clear(); state.failedMessages.clear(); $("#identity").textContent = user.username; $("#demo-banner").hidden = true; $("#auth-view").hidden = true; $("#chat-view").hidden = false; await Promise.all([loadConversations(revision), loadUsers(revision)]); if (state.demo || revision !== state.viewRevision) return; connect($("#mode").value); }
-function enterDemo() { state.viewRevision += 1; state.adapter?.disconnect(); state.adapter = null; state.demo = true; state.user = { id: 1, username: "Demo user" }; state.cursor = 0; state.seen.clear(); state.messages.clear(); state.failedMessages.clear(); state.conversations = [{ conversation_id: 101, kind: "direct", name: "Yasmin" }, { conversation_id: 102, kind: "direct", name: "Omar" }, { conversation_id: 103, kind: "group", name: "CSEN 503 Team" }]; const samples = [{ conversation_id: 101, sender_id: 2, text: "أهلًا! How are you? 👋" }, { conversation_id: 101, sender_id: 1, text: "Doing well!\nTesting Arabic العربية, emojis 🚀, and symbols <>& \"quotes\"." }, { conversation_id: 102, sender_id: 3, text: "Try a multiline message:\nLine two\nالسطر الثالث" }, { conversation_id: 103, sender_id: 2, text: "Team chat is ready ✅" }]; samples.forEach((item, index) => { const message = { ...item, message_id: index + 1 }; state.messages.set(message.message_id, message); state.seen.add(message.message_id); }); $("#identity").textContent = "Demo user"; $("#demo-banner").hidden = false; $("#auth-view").hidden = true; $("#chat-view").hidden = false; renderConversations(); selectConversation(101, "Yasmin"); $("#send").disabled = false; status("Demo mode — no server connection"); }
+async function sendPayload(id, payload) {
+  const revision = state.viewRevision;
+  const adapter = state.adapter;
+  try {
+    if (!adapter) throw new Error("Messaging is not connected");
+    const result = await adapter.send(payload);
+    if (revision !== state.viewRevision) return;
+    state.failedMessages.delete(id);
+    if (result && Number.isInteger(result.message_id)) addAcknowledgedMessage(result);
+    else renderFailedMessages();
+    notice("");
+  } catch (error) {
+    if (revision !== state.viewRevision) return;
+    if (error.permanent || [403, 404, 422].includes(error.statusCode)) state.failedMessages.delete(id);
+    notice(error.message);
+    renderFailedMessages();
+  }
+}
+function addAcknowledgedMessage(msg) { if (addMessage(msg)) renderMessages(); }
+function connect(mode) {
+  state.mode = mode;
+  const generation = ++adapterGeneration;
+  state.adapter?.disconnect();
+  if (state.demo) {
+    state.adapter = null;
+    status(`Demo preview — ${mode === "http" ? "HTTP long polling" : "WebSocket"} selected; no server connection`);
+    return;
+  }
+  state.adapter = mode === "http" ? createHttpClient() : createWebSocketClient();
+  const current = () => generation === adapterGeneration && state.user && !state.demo;
+  state.adapter.connect({
+    clientId: state.clientId,
+    getCursor: () => state.cursor,
+    onBatch: batch => { if (current()) applyBatch(batch); },
+    onStatus: value => { if (current()) status(value); },
+    onAck: msg => { if (current() && msg && Number.isInteger(msg.message_id) && !state.seen.has(msg.message_id)) addAcknowledgedMessage(msg); }
+  });
+}
+function renderConversations() {
+  const list = $("#conversation-list");
+  list.replaceChildren();
+  state.conversations.forEach(conv => {
+    const li = document.createElement("li"), button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${conv.kind === "group" ? "# " : ""}${conv.name}`;
+    button.setAttribute("aria-pressed", String(conv.conversation_id === state.selectedId));
+    button.addEventListener("click", () => selectConversation(conv.conversation_id, conv.name));
+    li.append(button);
+    list.append(li);
+  });
+  const selected = state.conversations.find(conv => conv.conversation_id === state.selectedId);
+  if (selected) $("#room-title").textContent = selected.name;
+  if (state.selectedId && !selected) {
+    state.selectedId = null;
+    $("#room-title").textContent = "Choose a conversation";
+    $("#send").disabled = true;
+    renderMessages();
+  }
+}
+function sameConversations(left, right) {
+  if (!Array.isArray(left) || left.length !== right.length) return false;
+  return left.every((a, index) => {
+    const b = right[index];
+    return a.conversation_id === b.conversation_id && a.kind === b.kind && a.name === b.name && JSON.stringify(a.member_ids || []) === JSON.stringify(b.member_ids || []);
+  });
+}
+async function loadConversations(revision = state.viewRevision) {
+  let request = conversationRequest;
+  if (!request || request.revision !== revision) {
+    request = { revision, unknownVersion: unknownConversationVersion, promise: null };
+    request.promise = api("/api/conversations", {}, revision);
+    conversationRequest = request;
+    request.promise.then(() => { if (conversationRequest === request) conversationRequest = null; }, () => { if (conversationRequest === request) conversationRequest = null; });
+  }
+  const data = await request.promise;
+  if (state.demo || revision !== state.viewRevision) return;
+  const conversations = Array.isArray(data.conversations) ? data.conversations : [];
+  if (!sameConversations(state.conversations, conversations)) { state.conversations = conversations; renderConversations(); }
+  for (const id of unknownConversationIds) if (hasConversation(id)) unknownConversationIds.delete(id);
+}
+function renderUserOptions(users) {
+  for (const selector of ["#user-select", "#group-users"]) {
+    const el = $(selector);
+    const selected = new Set([...el.selectedOptions].map(option => option.value));
+    el.replaceChildren();
+    users.forEach(user => {
+      const option = document.createElement("option");
+      option.value = String(user.id);
+      option.textContent = user.username;
+      option.selected = selected.has(option.value);
+      el.append(option);
+    });
+  }
+}
+async function loadUsers(revision = state.viewRevision) {
+  let request = usersRequest;
+  if (!request || request.revision !== revision) {
+    request = { revision, promise: null };
+    request.promise = api("/api/users", {}, revision);
+    usersRequest = request;
+    request.promise.then(() => { if (usersRequest === request) usersRequest = null; }, () => { if (usersRequest === request) usersRequest = null; });
+  }
+  const data = await request.promise;
+  if (state.demo || revision !== state.viewRevision) return;
+  const users = Array.isArray(data.users) ? data.users : [];
+  const nextNames = new Map(users.map(user => [Number(user.id), user.username]));
+  const changed = nextNames.size !== state.userNames.size || [...nextNames].some(([id, name]) => state.userNames.get(id) !== name);
+  if (changed) { state.userNames = nextNames; renderUserOptions(users); renderMessages(); }
+}
+function refreshLists() {
+  if (listRefreshPromise || state.demo || !state.user) return;
+  const revision = state.viewRevision;
+  const refresh = Promise.all([loadUsers(revision), loadConversations(revision)]).catch(error => {
+    if (state.user && !state.demo && revision === state.viewRevision) notice(`Could not refresh lists: ${error.message}`);
+  });
+  listRefreshPromise = refresh;
+  refresh.then(() => { if (listRefreshPromise === refresh) listRefreshPromise = null; }, () => { if (listRefreshPromise === refresh) listRefreshPromise = null; });
+}
+function startListRefresh() { stopListRefresh(); listRefreshTimer = setInterval(refreshLists, 2500); }
+async function enter(user) {
+  const revision = ++state.viewRevision;
+  clearAccountState();
+  state.demo = false;
+  state.user = user;
+  $("#identity").textContent = user.username;
+  $("#demo-banner").hidden = true;
+  $("#auth-view").hidden = true;
+  $("#chat-view").hidden = false;
+  try { await Promise.all([loadConversations(revision), loadUsers(revision)]); }
+  catch (error) { if (revision === state.viewRevision) notice(`Could not load account data: ${error.message}`); }
+  if (state.demo || revision !== state.viewRevision) return;
+  connect($("#mode").value);
+  startListRefresh();
+}
+function enterDemo() {
+  state.viewRevision += 1;
+  clearAccountState();
+  state.demo = true;
+  state.user = { id: 1, username: "Demo user" };
+  state.userNames = new Map([[2, "Yasmin"], [3, "Omar"]]);
+  state.conversations = [{ conversation_id: 101, kind: "direct", name: "Yasmin" }, { conversation_id: 102, kind: "direct", name: "Omar" }, { conversation_id: 103, kind: "group", name: "CSEN 503 Team" }];
+  const samples = [{ conversation_id: 101, sender_id: 2, text: "أهلًا! How are you? 👋" }, { conversation_id: 101, sender_id: 1, text: "Doing well!\nTesting Arabic العربية, emojis 🚀, and symbols <>& \"quotes\"." }, { conversation_id: 102, sender_id: 3, text: "Try a multiline message:\nLine two\nالسطر الثالث" }, { conversation_id: 103, sender_id: 2, text: "Team chat is ready ✅" }];
+  samples.forEach((item, index) => { const message = { ...item, message_id: index + 1 }; state.messages.set(message.message_id, message); state.seen.add(message.message_id); });
+  $("#identity").textContent = "Demo user";
+  $("#demo-banner").hidden = false;
+  $("#auth-view").hidden = true;
+  $("#chat-view").hidden = false;
+  renderConversations();
+  selectConversation(101, "Yasmin");
+  status("Demo mode — no server connection");
+}
 function selectConversation(id, name) { state.selectedId = id; $("#room-title").textContent = name; $("#send").disabled = false; renderMessages(); }
 $("#auth-toggle").addEventListener("click", () => { state.registering = !state.registering; $("#auth-title").textContent = state.registering ? "Create account" : "Sign in"; $("#auth-submit").textContent = state.registering ? "Register" : "Log in"; $("#auth-toggle").textContent = state.registering ? "Back to sign in" : "Create an account"; });
-$("#auth-form").addEventListener("submit", async event => { event.preventDefault(); notice(); const credentials = { username: $("#username").value.trim(), password: $("#password").value }; try { if (state.registering) await api("/api/register", { method: "POST", body: JSON.stringify(credentials) }); const data = await api("/api/login", { method: "POST", body: JSON.stringify(credentials) }); await enter(data.user); } catch (error) { notice(error.message); } });
-$("#direct-form").addEventListener("submit", async event => { event.preventDefault(); if (state.demo) return; try { const data = await api("/api/conversations/direct", { method: "POST", body: JSON.stringify({ recipient_id: Number($("#user-select").value) }) }); await loadConversations(); selectConversation(data.conversation.conversation_id, data.conversation.name); } catch (error) { notice(error.message); } });
-$("#group-form").addEventListener("submit", async event => { event.preventDefault(); if (state.demo) return; const member_ids = [...$("#group-users").selectedOptions].map(x => Number(x.value)); if (member_ids.length < 2) { notice("Select at least two participants."); return; } try { const data = await api("/api/conversations/group", { method: "POST", body: JSON.stringify({ name: $("#group-name").value.trim(), member_ids }) }); await loadConversations(); selectConversation(data.conversation.conversation_id, data.conversation.name); } catch (error) { notice(error.message); } });
+$("#auth-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  notice();
+  const revision = state.viewRevision;
+  const credentials = { username: $("#username").value.trim(), password: $("#password").value };
+  try {
+    if (state.registering) await api("/api/register", { method: "POST", body: JSON.stringify(credentials) }, revision);
+    if (revision !== state.viewRevision) return;
+    const data = await api("/api/login", { method: "POST", body: JSON.stringify(credentials) }, revision);
+    if (revision === state.viewRevision) await enter(data.user);
+  } catch (error) {
+    if (revision === state.viewRevision) notice(error.message);
+  }
+});
+$("#direct-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (state.demo) return;
+  const revision = state.viewRevision;
+  try {
+    const data = await api("/api/conversations/direct", { method: "POST", body: JSON.stringify({ recipient_id: Number($("#user-select").value) }) }, revision);
+    if (revision !== state.viewRevision) return;
+    await loadConversations(revision);
+    if (revision === state.viewRevision) selectConversation(data.conversation.conversation_id, data.conversation.name);
+  } catch (error) { if (revision === state.viewRevision) notice(error.message); }
+});
+$("#group-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (state.demo) return;
+  const revision = state.viewRevision;
+  const name = $("#group-name").value.trim();
+  const member_ids = [...$("#group-users").selectedOptions].map(option => Number(option.value));
+  if (!name) { notice("Enter a group name."); return; }
+  if ([...name].length > 50) { notice("Group name must be 50 characters or fewer."); return; }
+  if (member_ids.length < 2) { notice("Select at least two participants."); return; }
+  try {
+    const data = await api("/api/conversations/group", { method: "POST", body: JSON.stringify({ name, member_ids }) }, revision);
+    if (revision !== state.viewRevision) return;
+    await loadConversations(revision);
+    if (revision === state.viewRevision) selectConversation(data.conversation.conversation_id, data.conversation.name);
+  } catch (error) { if (revision === state.viewRevision) notice(error.message); }
+});
 $("#compose").addEventListener("submit", async event => { event.preventDefault(); if (!state.selectedId) return; const text = $("#message").value; if (state.demo) { const id = Math.max(0, ...state.messages.keys()) + 1; state.messages.set(id, { message_id: id, conversation_id: state.selectedId, sender_id: state.user.id, text }); state.seen.add(id); $("#message").value = ""; renderMessages(); return; } const payload = { client_message_id: cryptoUuid(), conversation_id: state.selectedId, text }; const id = payload.client_message_id; state.failedMessages.set(id, payload); $("#message").value = ""; renderFailedMessages(); await sendPayload(id, payload); });
 $("#mode").addEventListener("change", event => connect(event.target.value));
 $("#demo-mode").addEventListener("click", enterDemo);
-$("#logout").addEventListener("click", async () => { if (state.demo) { showLogin(); status("Ready to sign in"); return; } try { await api("/api/logout", { method: "POST" }); } catch {} showLogin(); });
+$("#logout").addEventListener("click", () => {
+  if (!state.demo && state.user) void api("/api/logout", { method: "POST" }).catch(() => {});
+  showLogin();
+});
 const startupRevision = state.viewRevision;
 api("/api/me").then(data => {
   if (state.demo || startupRevision !== state.viewRevision) return;

@@ -12,7 +12,7 @@ button { background: #175cd3; color: white; border: 0; cursor: pointer; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 select[multiple] { min-height: 6rem; }
 #conversation-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
-#messages { min-height: 8rem; max-height: 45vh; overflow: auto; padding: 1rem 1rem 1rem 2.5rem; background: #f7f9fc; border-radius: .5rem; }
+#messages { list-style: none; min-height: 8rem; max-height: 45vh; overflow: auto; margin: 0; padding: 1rem; background: #f7f9fc; border-radius: .5rem; }
 #messages li { white-space: pre-wrap; overflow-wrap: anywhere; padding-block: .25rem; }
 textarea { min-height: 5rem; resize: vertical; }
 #notice { color: #b42318; }
