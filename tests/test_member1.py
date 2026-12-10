@@ -51,7 +51,15 @@ class FakeDb:
 def install_fakes(monkeypatch):
     """Replace storage, auth and metrics with fakes. Returns (fake db, recorded metric calls)."""
     db = FakeDb()
-    calls = {"accepted": [], "dispatched": [], "registered": [], "unregistered": []}
+    calls = {
+        "accepted": [], "dispatched": [], "dispatch_timing_args": [],
+        "registered": [], "unregistered": [],
+    }
+
+    def record_dispatch(user_id, messages, *timing_args):
+        calls["dispatched"].append((user_id, [message.message_id for message in messages]))
+        calls["dispatch_timing_args"].append(timing_args)
+
     monkeypatch.setattr(storage, "initialize_db", lambda: None)
     monkeypatch.setattr(storage, "save_message", db.save_message)
     monkeypatch.setattr(storage, "messages_after", db.messages_after)
@@ -59,8 +67,7 @@ def install_fakes(monkeypatch):
     monkeypatch.setattr(accounts, "websocket_user_id",
                         lambda ws: int(ws.cookies["session"]) if "session" in ws.cookies else None)
     monkeypatch.setattr(metrics, "record_message_accepted", lambda mid: calls["accepted"].append(mid))
-    monkeypatch.setattr(metrics, "record_messages_dispatched",
-                        lambda uid, msgs: calls["dispatched"].append((uid, [m.message_id for m in msgs])))
+    monkeypatch.setattr(metrics, "record_messages_dispatched", record_dispatch)
     monkeypatch.setattr(metrics, "register_websocket", lambda c, k: calls["registered"].append((c, k)))
     monkeypatch.setattr(metrics, "unregister_websocket", lambda c, k: calls["unregistered"].append((c, k)))
     chat_service._versions.clear()
@@ -110,8 +117,14 @@ def test_unauthenticated_socket_is_rejected(env):
         assert info.value.code == 4401
 
 
-def test_send_ack_changed_and_sync(env):
+@pytest.mark.parametrize("has_dispatch_clock", [False, True])
+def test_send_ack_changed_and_sync(env, monkeypatch, has_dispatch_clock):
     client, _, calls = env
+    ready_at = 25.0
+    if has_dispatch_clock:
+        monkeypatch.setattr(metrics, "dispatch_clock", lambda: ready_at, raising=False)
+    else:
+        monkeypatch.delattr(metrics, "dispatch_clock", raising=False)
     with connect(client, U1, "a") as a, connect(client, U2, "b") as b:
         a.send_json(payload(CID1, "Hello"))
         # The sender gets an ack AND a `changed` (it is a member too); their order is not guaranteed.
@@ -120,11 +133,13 @@ def test_send_ack_changed_and_sync(env):
         ack = frames["ack"]
         assert ack["message"]["message_id"] == 1 and ack["message"]["sender_id"] == U1
         assert b.receive_json() == {"type": "changed"}
+        ready_at = 50.0  # The recorded timestamp should still be from connection setup.
         b.send_json({"type": "sync", "after": 0})
         batch = b.receive_json()
         assert batch["type"] == "batch" and [m["text"] for m in batch["messages"]] == ["Hello"]
     assert calls["accepted"] == [1]
     assert calls["dispatched"] == [(U2, [1])]
+    assert calls["dispatch_timing_args"] == [(25.0,) if has_dispatch_clock else ()]
 
 
 def test_special_characters_survive_unchanged(env):
