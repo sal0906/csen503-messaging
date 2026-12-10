@@ -2,7 +2,7 @@ import { createHttpClient } from "/http-client.js";
 import { createWebSocketClient } from "/websocket-client.js";
 
 const $ = selector => document.querySelector(selector);
-const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), userNames: new Map(), adapter: null, mode: "ws", registering: false, logoutPending: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
+const state = { user: null, conversations: [], selectedId: null, cursor: 0, seen: new Set(), messages: new Map(), failedMessages: new Map(), noticeMessageId: null, userNames: new Map(), adapter: null, mode: "ws", registering: false, logoutPending: false, viewRevision: 0, clientId: sessionStorage.getItem("client_instance_id") };
 const unknownConversationIds = new Set();
 let conversationRefreshPromise = null;
 let unknownConversationVersion = 0;
@@ -15,7 +15,7 @@ let adapterGeneration = 0;
 const renderedMessageElements = new Map();
 if (!state.clientId) { state.clientId = cryptoUuid(); sessionStorage.setItem("client_instance_id", state.clientId); }
 function cryptoUuid() { const bytes = new Uint8Array(16); crypto.getRandomValues(bytes); bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128; const h = [...bytes].map(x => x.toString(16).padStart(2, "0")).join(""); return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`; }
-function notice(text = "") { $("#notice").textContent = text; }
+function notice(text = "", failedMessageId = null) { state.noticeMessageId = failedMessageId; $("#notice").textContent = text; }
 function formatErrorDetail(value) {
   if (typeof value === "string") return value.trim();
   if (Array.isArray(value)) return value.map(formatErrorDetail).filter(Boolean).join("; ");
@@ -152,7 +152,10 @@ function applyBatch(batch) {
   for (const msg of batch) {
     if (!msg || !Number.isInteger(msg.message_id)) continue;
     changed = addMessage(msg, true) || changed;
-    if (msg.sender_id === state.user?.id && typeof msg.client_message_id === "string" && state.failedMessages.delete(msg.client_message_id)) changed = true;
+    if (msg.sender_id === state.user?.id && typeof msg.client_message_id === "string" && state.failedMessages.delete(msg.client_message_id)) {
+      changed = true;
+      if (state.noticeMessageId === msg.client_message_id) notice("");
+    }
   }
   if (changed) renderMessages();
 }
@@ -198,7 +201,7 @@ async function sendPayload(id, payload) {
   } catch (error) {
     if (revision !== state.viewRevision) return;
     if (error.permanent || [403, 404, 422].includes(error.statusCode)) state.failedMessages.delete(id);
-    notice(error.message);
+    notice(error.message, state.failedMessages.has(id) ? id : null);
     renderFailedMessages();
   }
 }
