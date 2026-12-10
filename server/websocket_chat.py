@@ -50,6 +50,9 @@ async def chat_socket(socket: WebSocket, client_id: str = Query(min_length=1, ma
         await socket.close(code=WS_CLOSE_UNAUTHORIZED, reason="Not authenticated")
         return
 
+    # Older metrics implementations can still record dispatches without a timestamp.
+    dispatch_clock = getattr(metrics, "dispatch_clock", None)
+    ws_ready_at = dispatch_clock() if dispatch_clock is not None else None
     send_lock = asyncio.Lock()
 
     async def send_frame(frame: BaseModel) -> None:
@@ -63,7 +66,9 @@ async def chat_socket(socket: WebSocket, client_id: str = Query(min_length=1, ma
     # Two halves of one connection. If EITHER ends (client left, send timed out, bug), the
     # whole connection is torn down: a phone that can no longer be notified must reconnect
     # and re-sync rather than sit "connected" while silently missing every `changed`.
-    receiver = asyncio.create_task(_receive_loop(socket, user_id, send_frame))
+    receiver = asyncio.create_task(
+        _receive_loop(socket, user_id, send_frame, ws_ready_at)
+    )
     notifier = asyncio.create_task(_notify_loop(user_id, send_frame))
     try:
         done, _ = await asyncio.wait({receiver, notifier}, return_when=asyncio.FIRST_COMPLETED)
@@ -85,14 +90,18 @@ async def chat_socket(socket: WebSocket, client_id: str = Query(min_length=1, ma
             pass  # already closed
 
 
-async def _receive_loop(socket: WebSocket, user_id: int, send_frame) -> None:
+async def _receive_loop(
+    socket: WebSocket, user_id: int, send_frame, ws_ready_at: float | None
+) -> None:
     """Handle client frames one at a time, so a client never has two overlapping syncs."""
     while True:
         raw = await socket.receive_text()
-        await _handle_frame(raw, user_id, send_frame)
+        await _handle_frame(raw, user_id, send_frame, ws_ready_at)
 
 
-async def _handle_frame(raw: str, user_id: int, send_frame) -> None:
+async def _handle_frame(
+    raw: str, user_id: int, send_frame, ws_ready_at: float | None
+) -> None:
     """Validate and dispatch one client frame. Bad input gets an error frame, not a disconnect."""
     try:
         frame = ws_client_frame.validate_json(raw)
@@ -123,7 +132,10 @@ async def _handle_frame(raw: str, user_id: int, send_frame) -> None:
         await send_frame(WsBatch(messages=batch.messages))
         # Report dispatch after the batch has actually been sent to the phone.
         if batch.messages:
-            chat_service.call_metric(metrics.record_messages_dispatched, user_id, batch.messages)
+            timing_args = () if ws_ready_at is None else (ws_ready_at,)
+            chat_service.call_metric(
+                metrics.record_messages_dispatched, user_id, batch.messages, *timing_args
+            )
 
 
 async def _notify_loop(user_id: int, send_frame) -> None:
