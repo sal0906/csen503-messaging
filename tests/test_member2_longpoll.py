@@ -187,4 +187,4 @@ def test_retry_with_same_client_message_id_is_not_duplicated_or_counted(app):
     assert first["message_id"] == second["message_id"]
     assert len(polled["messages"]) == 1
     assert snap["accepted_messages_per_second"] == 0.1  # one unique message in the 10 s window
-    assert snap["average_dispatch_latency_ms"] is not None
+    assert snap["average_dispatch_latency_ms"] is None

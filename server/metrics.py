@@ -78,7 +78,7 @@ def record_messages_dispatched(
             continue
 
         committed_at = _pending_dispatch.get(message.message_id)
-        if committed_at is None or receiver_ready_at > committed_at:
+        if committed_at is None or receiver_ready_at >= committed_at:
             continue
 
         del _pending_dispatch[message.message_id]

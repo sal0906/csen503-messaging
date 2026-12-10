@@ -208,18 +208,52 @@ def test_throughput_is_trailing_ten_second_average(clock):
 def test_latency_counts_first_recipient_dispatch_only(clock):
     metrics.record_message_accepted(1)
     clock.now += 0.05
-    metrics.record_messages_dispatched(1, [make_message(1, sender_id=1)])  # sender: ignored
+
+    # Sender is ignored, even though the receiver was already waiting.
+    metrics.record_messages_dispatched(
+        1, [make_message(1, sender_id=1)], 999.0
+    )
     assert metrics.snapshot()["average_dispatch_latency_ms"] is None
-    metrics.record_messages_dispatched(2, [make_message(1, sender_id=1)])  # first recipient
-    assert metrics.snapshot()["average_dispatch_latency_ms"] == pytest.approx(50.0, abs=0.5)
-    clock.now += 1
-    metrics.record_messages_dispatched(3, [make_message(1, sender_id=1)])  # second recipient: ignored
+
+    # First recipient was already waiting when the message was saved.
+    metrics.record_messages_dispatched(
+        2, [make_message(1, sender_id=1)], 999.0
+    )
     assert metrics.snapshot()["average_dispatch_latency_ms"] == pytest.approx(50.0, abs=0.5)
 
+    clock.now += 1
+
+    # Another recipient cannot count the same message's latency again.
+    metrics.record_messages_dispatched(
+        3, [make_message(1, sender_id=1)], 999.0
+    )
+    assert metrics.snapshot()["average_dispatch_latency_ms"] == pytest.approx(50.0, abs=0.5)
 
 def test_undispatched_entries_are_pruned_after_sixty_seconds(clock):
     metrics.record_message_accepted(1)
     clock.now += 61
     metrics.snapshot()
-    metrics.record_messages_dispatched(2, [make_message(1, sender_id=1)])
+    metrics.record_messages_dispatched(
+    2, [make_message(1, sender_id=1)], 1000.0
+)
+    assert metrics.snapshot()["average_dispatch_latency_ms"] is None
+
+def test_latency_excludes_poll_starting_after_message_saved(clock):
+    metrics.record_message_accepted(1)
+    clock.now += 0.05
+
+    metrics.record_messages_dispatched(
+        2, [make_message(1, sender_id=1)], 1000.01
+    )
+
+    assert metrics.snapshot()["average_dispatch_latency_ms"] is None
+
+def test_latency_excludes_equal_timestamps(clock):
+    metrics.record_message_accepted(1)
+    clock.now += 0.05
+
+    metrics.record_messages_dispatched(
+        2, [make_message(1, sender_id=1)], 1000.0
+    )
+
     assert metrics.snapshot()["average_dispatch_latency_ms"] is None
