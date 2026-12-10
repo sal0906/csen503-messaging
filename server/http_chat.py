@@ -36,6 +36,7 @@ async def poll_messages(
 ):
     """Long poll: return messages with message_id > after, waiting up to `timeout` seconds."""
     user_id = accounts.require_user_id(request)
+    poll_started_at = metrics.dispatch_clock()
     metrics.touch_http_client(client_id)
 
     # Mandatory order (INTERFACE.md section 7): snapshot the version BEFORE querying, so a
@@ -47,6 +48,9 @@ async def poll_messages(
         batch = await chat_service.sync_messages(user_id, after)
 
     if batch.messages:
-        metrics.record_messages_dispatched(user_id, batch.messages)
+        metrics.record_messages_dispatched(
+            user_id, batch.messages, poll_started_at
+        )
+
     metrics.touch_http_client(client_id)  # the long poll itself can last up to 5 s
     return batch

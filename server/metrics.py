@@ -61,16 +61,28 @@ def record_message_accepted(message_id: int) -> None:
     _prune(now)
 
 
-def record_messages_dispatched(recipient_user_id: int, messages: list) -> None:
-    """Record the first time each message reaches a recipient other than its sender."""
+def dispatch_clock() -> float:
+    return _clock()
+
+
+def record_messages_dispatched(
+    recipient_user_id: int,
+    messages: list,
+    receiver_ready_at: float,
+) -> None:
     now = _clock()
+    _prune(now)
+
     for message in messages:
         if message.sender_id == recipient_user_id:
             continue
-        committed_at = _pending_dispatch.pop(message.message_id, None)
-        if committed_at is not None:
-            _latency_samples.append((now, (now - committed_at) * 1000))
 
+        committed_at = _pending_dispatch.get(message.message_id)
+        if committed_at is None or receiver_ready_at > committed_at:
+            continue
+
+        del _pending_dispatch[message.message_id]
+        _latency_samples.append((now, (now - committed_at) * 1000))
 
 def _prune(now: float) -> None:
     """Drop entries that no longer affect any metric, so memory stays bounded."""
